@@ -52,6 +52,12 @@ internal fun ProviderSettingsDialog(
                 if (keys.isEmpty()) Text("No keys added yet.")
                 keys.forEach { slot ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = slot.enabled,
+                            onCheckedChange = { enabled ->
+                                keys = keys.map { if (it.id == slot.id) it.copy(enabled = enabled) else it }
+                            }
+                        )
                         Text("${slot.label}  ••••${slot.secret.takeLast(4)}", modifier = Modifier.weight(1f))
                         TextButton(onClick = { keys = keys.filterNot { it.id == slot.id } }) { Text("REMOVE") }
                     }
