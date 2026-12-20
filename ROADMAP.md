@@ -18,7 +18,7 @@ Status reflects code in this repository, not aspirational UI labels.
 - [x] Encrypted local conversation history with in-app delete control.
 - [x] Push-to-talk voice input with explicit microphone permission.
 - [x] Opt-in Hey JARVIS phrase listener via a visible microphone foreground service.
-- [x] Allowlisted app opening and Android Settings / Wi-Fi / Bluetooth settings commands.
+- [x] Installed-app opening and Android Settings / Wi-Fi / Bluetooth settings commands.
 - [x] Voice Back / Home / Notifications commands through optional navigation service.
 - [x] Text-to-speech output (system voice).
 - [ ] Screen capture through MediaProjection consent.
