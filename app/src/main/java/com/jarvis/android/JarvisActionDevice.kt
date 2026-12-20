@@ -34,7 +34,7 @@ internal class JarvisActionDevice(
     override fun capture(seq: Int): Frame? = onMain {
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION")
-        service.windowManager.defaultDisplay.getRealMetrics(metrics)
+        service.getSystemService(android.view.WindowManager::class.java).defaultDisplay.getRealMetrics(metrics)
         val width = metrics.widthPixels.coerceAtLeast(1)
         val height = metrics.heightPixels.coerceAtLeast(1)
         val result = reader.read(width, height, 1.0)
