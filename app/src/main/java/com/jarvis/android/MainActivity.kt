@@ -8,6 +8,8 @@ import android.content.IntentFilter
 import android.os.Build
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -369,10 +371,59 @@ private fun JarvisApp() {
                                             append("User: ")
                                             append(request)
                                         }
+                                        val speechBuffer = StringBuilder()
+                                        val mainHandler = Handler(Looper.getMainLooper())
                                         val result = withContext(Dispatchers.IO) {
-                                            gateway.ask(settings, contextualPrompt) { route ->
-                                                scope.launch { routeStatus = route.uppercase() }
-                                            }
+                                            gateway.askStreaming(
+                                                settings,
+                                                contextualPrompt,
+                                                onRoute = { route ->
+                                                    mainHandler.post {
+                                                        // A failed route may have emitted partial text. Start clean on failover.
+                                                        answer = ""
+                                                        speechBuffer.clear()
+                                                        speechOutput?.stop()
+                                                        routeStatus = route.uppercase()
+                                                    }
+                                                },
+                                                onText = { delta ->
+                                                    mainHandler.post {
+                                                        answer += delta
+                                                        speechBuffer.append(delta)
+                                                        var drain = true
+                                                        while (drain) {
+                                                            val buffered = speechBuffer.toString()
+                                                            val words = Regex("\\S+").findAll(buffered).toList()
+                                                            if (words.size >= 10) {
+                                                                val end = words[9].range.last
+                                                                if (end < buffered.lastIndex && buffered[end + 1].isWhitespace()) {
+                                                                    val chunk = buffered.substring(0, end + 1).trim()
+                                                                    speechBuffer.delete(0, end + 1)
+                                                                    if (ttsReady && chunk.isNotBlank()) {
+                                                                        speechOutput?.speak(chunk, TextToSpeech.QUEUE_ADD, null, "jarvis-stream")
+                                                                        voiceStatus = "SPEAKING LIVE RESPONSE"
+                                                                    }
+                                                                } else drain = false
+                                                            } else {
+                                                                val trimmed = buffered.trimEnd()
+                                                                if (trimmed.endsWith(".") || trimmed.endsWith("!") || trimmed.endsWith("?")) {
+                                                                    speechBuffer.clear()
+                                                                    if (ttsReady && trimmed.isNotBlank()) {
+                                                                        speechOutput?.speak(trimmed, TextToSpeech.QUEUE_ADD, null, "jarvis-stream")
+                                                                        voiceStatus = "SPEAKING LIVE RESPONSE"
+                                                                    }
+                                                                }
+                                                                drain = false
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            )
+                                        }
+                                        val finalSpeech = speechBuffer.toString().trim()
+                                        if (ttsReady && finalSpeech.isNotBlank()) {
+                                            speechOutput?.speak(finalSpeech, TextToSpeech.QUEUE_ADD, null, "jarvis-stream-final")
+                                            voiceStatus = "SPEAKING LIVE RESPONSE"
                                         }
                                         answer = result.text
                                         history = (history + listOf(JarvisChatTurn("user", request), JarvisChatTurn("assistant", result.text))).takeLast(40)
@@ -397,7 +448,7 @@ private fun JarvisApp() {
                     modifier = Modifier.fillMaxWidth().background(HudPanel, RoundedCornerShape(18.dp)).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("INTELLIGENCE OUTPUT", color = HudCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("INTELLIGENCE OUTPUT • LIVE STREAM", color = HudCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     Text(routeStatus, color = HudMuted, fontSize = 10.sp)
                     Text(answer, color = HudText, fontSize = 14.sp)
                 }
