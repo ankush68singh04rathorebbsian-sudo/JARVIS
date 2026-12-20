@@ -16,10 +16,10 @@ Status reflects code in this repository, not aspirational UI labels.
 ## Agent capabilities — planned
 - [ ] Provider/model catalog refresh from official API and compatibility check.
 - [ ] Conversation history with local-only storage and delete controls.
-- [ ] Push-to-talk voice input with explicit microphone permission.
-- [ ] Text-to-speech output and configurable voice.
+- [x] Push-to-talk voice input with explicit microphone permission.
+- [x] Text-to-speech output (system voice).
 - [ ] Screen capture through MediaProjection consent.
-- [ ] AccessibilityService with clear enablement status and strict action allowlist.
+- [x] AccessibilityService with clear enablement status and navigation-only allowlist (Home, Back, Notifications); no screen-content access.
 - [ ] Observe → plan → policy-check → execute loop.
 - [ ] User confirmation for irreversible or sensitive actions.
 - [ ] Foreground task service, cancellation, timeout, and recovery.
