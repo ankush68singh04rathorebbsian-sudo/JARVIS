@@ -72,6 +72,7 @@ private fun JarvisApp() {
     val scope = rememberCoroutineScope()
     val gateway = remember { GeminiFailoverGateway() }
     var settings by remember { mutableStateOf(ProviderConfigStore.load(context)) }
+    var history by remember { mutableStateOf(ConversationHistoryStore.load(context)) }
     var prompt by remember { mutableStateOf("") }
     var answer by remember { mutableStateOf("Systems online. Configure Gemini keys to enable cloud intelligence.") }
     var routeStatus by remember { mutableStateOf("LOCAL SHELL READY") }
@@ -205,7 +206,7 @@ private fun JarvisApp() {
                     Text("${settings.keys.count { it.enabled }} ENABLED KEY(S) / ${settings.keys.size} STORED", color = HudText, fontSize = 13.sp)
                     Text("Preferred model: ${settings.selectedModel}", color = HudText, fontSize = 12.sp)
                     Text("Key failover: ${if (settings.keyFailoverEnabled) "ON" else "OFF"} • Model failover: ${if (settings.modelFailoverEnabled) "ON" else "OFF"}", color = HudMuted, fontSize = 11.sp)
-                    Text("Build 0.4.0 • Voice, Gemini gateway + safe navigation", color = HudMuted, fontSize = 11.sp)
+                    Text("Build 0.5.0 • Voice, encrypted memory + safe navigation", color = HudMuted, fontSize = 11.sp)
                     Button(
                         onClick = { showSettings = true },
                         modifier = Modifier.fillMaxWidth(),
@@ -287,12 +288,24 @@ private fun JarvisApp() {
                                 answer = "Checking configured keys and model priority…"
                                 scope.launch {
                                     try {
+                                        val contextualPrompt = buildString {
+                                            append("You are JARVIS, a helpful Android assistant. Use recent conversation context when relevant.\n\n")
+                                            history.takeLast(8).forEach { turn ->
+                                                append(if (turn.role == "user") "User: " else "JARVIS: ")
+                                                append(turn.text.take(2500))
+                                                append("\n")
+                                            }
+                                            append("User: ")
+                                            append(request)
+                                        }
                                         val result = withContext(Dispatchers.IO) {
-                                            gateway.ask(settings, request) { route ->
+                                            gateway.ask(settings, contextualPrompt) { route ->
                                                 scope.launch { routeStatus = route.uppercase() }
                                             }
                                         }
                                         answer = result.text
+                                        history = (history + listOf(JarvisChatTurn("user", request), JarvisChatTurn("assistant", result.text))).takeLast(40)
+                                        ConversationHistoryStore.save(context, history)
                                         routeStatus = "SUCCESS • ${result.model} • ${result.keyLabel} • ${result.attempts} attempt(s)"
                                     } catch (error: Exception) {
                                         answer = error.message ?: "Request failed."
@@ -318,9 +331,35 @@ private fun JarvisApp() {
                     Text(answer, color = HudText, fontSize = 14.sp)
                 }
 
+
+                Column(
+                    modifier = Modifier.fillMaxWidth().background(HudPanel, RoundedCornerShape(18.dp)).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("LOCAL MEMORY", color = HudCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        TextButton(onClick = {
+                            ConversationHistoryStore.clear(context)
+                            history = emptyList()
+                            routeStatus = "LOCAL CONVERSATION HISTORY CLEARED"
+                        }) { Text("CLEAR") }
+                    }
+                    Text("Encrypted on this device • ${history.size} saved messages", color = HudMuted, fontSize = 10.sp)
+                    if (history.isEmpty()) {
+                        Text("No saved conversation yet.", color = HudMuted, fontSize = 12.sp)
+                    } else {
+                        history.takeLast(6).forEach { turn ->
+                            Text(
+                                (if (turn.role == "user") "YOU: " else "JARVIS: ") + turn.text,
+                                color = HudText, fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+
                 Spacer(Modifier.height(8.dp))
                 Text("API keys are encrypted locally with Android Keystore. Prompts are sent to Google only when submitted.", color = HudMuted, fontSize = 10.sp)
-                Text("Voice input uses Android speech recognition after microphone permission is granted. Speech output uses Android TextToSpeech. Screen reading and arbitrary cross-app automation are not included. Accessibility is limited to explicit Home, Back and Notifications actions.", color = HudMuted, fontSize = 10.sp)
+                Text("Voice input uses Android speech recognition after microphone permission is granted. Speech output uses Android TextToSpeech. Screen reading and arbitrary cross-app automation are not included. Accessibility is limited to explicit Home, Back and Notifications actions. Recent conversation history is stored encrypted locally and can be cleared from the app.", color = HudMuted, fontSize = 10.sp)
             }
         }
     }
