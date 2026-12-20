@@ -333,7 +333,7 @@ private fun JarvisApp() {
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text("DEVICE NAVIGATION", color = HudCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Text("Action Android screen agent: visible app text/labels are sent to Gemini only when you start a task; it can tap, type and scroll. Password values are never read. Sensitive actions fail closed until an explicit confirmation UI is available.", color = HudMuted, fontSize = 11.sp)
+                    Text("Action Android screen agent: visible app text/labels are sent to Gemini only when you start a task; it can tap, type and scroll. To automate another app, leave that app visible and say “Hey JARVIS” with your task. Password values are never read. Sensitive actions fail closed until an explicit confirmation UI is available.", color = HudMuted, fontSize = 11.sp)
                     Text(deviceControlStatus, color = if (accessibilityEnabled) Color(0xFF68E6A5) else HudMuted, fontSize = 10.sp)
                     Button(
                         onClick = { accessibilitySettingsLauncher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
