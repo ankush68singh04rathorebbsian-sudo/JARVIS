@@ -3,7 +3,7 @@
 JARVIS is an Android-first personal assistant inspired by the observe → plan → safety-check → act architecture of [Freefall](https://github.com/walidboulanouar/freefall). It is an independent Kotlin/Android implementation, not an official Freefall port.
 
 **Target:** Samsung Galaxy M17 5G first; Android 8.0+ baseline.  
-**Current release line:** 0.3.0. The working vertical slice is the native HUD shell, encrypted multi-key configuration, Gemini text requests, configurable key/model failover, Android speech-to-text input (with microphone permission), and Android text-to-speech output. Screen capture and cross-app execution are not included in this release.
+**Current release line:** 0.4.0. The working vertical slice is the native HUD shell, encrypted multi-key configuration, Gemini text requests, configurable key/model failover, Android speech-to-text input (with microphone permission), and Android text-to-speech output. Screen capture and cross-app execution are not included in this release.
 
 ## What works now
 
@@ -16,7 +16,7 @@ JARVIS is an Android-first personal assistant inspired by the observe → plan �
 - Automatic key rotation on authentication and quota/rate-limit errors.
 - Model fallback on model-not-found, unsupported-model, and provider-unavailable responses.
 - Route status shown in the app (model, key label, and attempt count); secrets are never displayed in full.
-- Push-to-talk speech input through the Android speech recognition service (requires microphone permission and an available recognition service).\n- Explicit tap-to-speak response output through Android TextToSpeech.\n- Offline app shell; Gemini requests correctly require internet.
+- Push-to-talk speech input through the Android speech recognition service (requires microphone permission and an available recognition service).\n- Explicit tap-to-speak response output through Android TextToSpeech.\n- Optional AccessibilityService navigation controls for Home, Back and Notifications. The service cannot retrieve screen content, tap UI elements, or type.\n- Offline app shell; Gemini requests correctly require internet.
 
 ## Failover behavior
 
