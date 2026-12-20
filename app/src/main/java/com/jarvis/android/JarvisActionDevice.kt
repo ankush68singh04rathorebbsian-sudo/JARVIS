@@ -121,9 +121,7 @@ internal class JarvisActionDevice(
             "recents" -> AccessibilityService.GLOBAL_ACTION_RECENTS
             "notifications" -> AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS
             "quicksettings" -> AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS
-            "enter" -> return service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-                ?.let { if (it.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) ExecResult.OK else ExecResult.fail("Enter was rejected.") }
-                ?: ExecResult.fail("No focused field for Enter.")
+            "enter" -> return ExecResult.fail("Enter-key automation is not enabled in this build.")
             else -> return ExecResult.fail("Unsupported key.")
         }
         return if (service.performGlobalAction(action)) ExecResult.OK else ExecResult.fail("Android rejected the navigation action.")
