@@ -43,6 +43,20 @@ internal object JarvisAppCommandRouter {
             normalized.startsWith("start ") -> command.substringAfter("start ").trim()
             else -> ""
         }
+        val multiStepOpen = appName.isNotBlank() &&
+            (normalized.contains(" and ") || normalized.contains(" then "))
+        if (multiStepOpen && JarvisAccessibilityService.isEnabled(context)) {
+            val started = JarvisActionAgent.start(
+                context,
+                command,
+                com.jarvis.android.actioncore.Mode.ACT
+            )
+            if (started) return JarvisCommandResult(
+                "Starting the screen task. I will open the requested app and continue with safe visible actions.",
+                "ACTION AGENT RUNNING",
+                true
+            )
+        }
         if (appName.isBlank()) {
             val automationIntent = normalized.startsWith("read screen") ||
                 normalized.startsWith("find ") || normalized.startsWith("search ") ||
