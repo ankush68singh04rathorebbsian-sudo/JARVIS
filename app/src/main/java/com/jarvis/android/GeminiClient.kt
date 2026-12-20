@@ -1,6 +1,5 @@
 package com.jarvis.android
 
-import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -12,7 +11,7 @@ internal object GeminiClient {
     fun ask(apiKey: String, prompt: String): String {
         require(apiKey.isNotBlank()) { "API key is missing" }
         val endpoint = URL(
-            "https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent?key=${Uri.encode(apiKey)}"
+            "https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent"
         )
         val payload = JSONObject()
             .put(
@@ -31,6 +30,7 @@ internal object GeminiClient {
             readTimeout = 45_000
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            setRequestProperty("x-goog-api-key", apiKey)
         }
 
         return try {
