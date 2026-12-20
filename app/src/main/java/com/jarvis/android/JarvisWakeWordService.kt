@@ -6,7 +6,9 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -16,29 +18,17 @@ import android.speech.SpeechRecognizer
 import androidx.core.app.NotificationCompat
 import java.util.Locale
 
-/**
- * Explicitly enabled foreground microphone service. Android's selected speech
- * recognition provider performs recognition; this is not a local acoustic model.
- */
+/** Explicitly enabled foreground microphone service for the Hey JARVIS wake phrase. */
 class JarvisWakeWordService : Service() {
-    private var recognizer: SpeechRecognizer? = null
     private val handler = Handler(Looper.getMainLooper())
+    private var recognizer: SpeechRecognizer? = null
+    private var armedForCommand = false
     private var restarting = false
-    private var awaitingCommand = false
+    private var stopped = false
 
     override fun onCreate() {
         super.onCreate()
         createChannel()
-        startForeground(NOTIFICATION_ID, notification("Wake word listener is active"))
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            updateNotification("Speech recognition unavailable on this device")
-            stopSelf()
-            return
-        }
-        recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
-            setRecognitionListener(listener)
-        }
-        startRecognition()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -46,66 +36,79 @@ class JarvisWakeWordService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        return START_STICKY
+        if (intent?.action == ACTION_START) {
+            stopped = false
+            startAsForeground()
+            if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+                updateNotification("Speech recognition unavailable on this device")
+                stopSelf()
+            } else {
+                if (recognizer == null) {
+                    recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+                        setRecognitionListener(listener)
+                    }
+                }
+                startRecognition()
+            }
+        }
+        return START_NOT_STICKY
     }
 
     private val listener = object : RecognitionListener {
-        override fun onReadyForSpeech(params: android.os.Bundle?) = Unit
+        override fun onReadyForSpeech(params: Bundle?) = Unit
         override fun onBeginningOfSpeech() = Unit
         override fun onRmsChanged(rmsdB: Float) = Unit
         override fun onBufferReceived(buffer: ByteArray?) = Unit
-        override fun onEndOfSpeech() = scheduleRestart(350)
-        override fun onError(error: Int) = scheduleRestart(900)
-        override fun onEvent(eventType: Int, params: android.os.Bundle?) = Unit
-        override fun onPartialResults(partialResults: android.os.Bundle?) = Unit
-
-        override fun onResults(results: android.os.Bundle?) {
+        override fun onEndOfSpeech() = Unit
+        override fun onError(error: Int) = scheduleRestart(900L)
+        override fun onPartialResults(partialResults: Bundle?) = Unit
+        override fun onEvent(eventType: Int, params: Bundle?) = Unit
+        override fun onResults(results: Bundle?) {
             val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                ?.firstOrNull().orEmpty()
-            val normalized = phrase.lowercase(Locale.ROOT)
-            val wakeMatch = WAKE_PATTERN.find(normalized)
-            val command = when {
-                wakeMatch != null -> normalized.substring(wakeMatch.range.last + 1).trim().trim(',', '.', '!', '?')
-                awaitingCommand -> normalized.trim().trim(',', '.', '!', '?')
-                else -> ""
-            }
-            if (wakeMatch != null || awaitingCommand) {
-                if (command.isBlank()) {
-                    awaitingCommand = true
-                    updateNotification("Wake word heard — say your command")
+                ?.firstOrNull().orEmpty().trim()
+            processPhrase(phrase)
+            scheduleRestart(450L)
+        }
+    }
+
+    private fun processPhrase(phrase: String) {
+        if (phrase.isBlank()) return
+        val normalized = phrase.lowercase(Locale.ROOT)
+        if (!armedForCommand) {
+            val wake = WAKE_PATTERN.find(normalized)
+            if (wake != null) {
+                val command = phrase.substring((wake.range.last + 1).coerceAtMost(phrase.length))
+                    .trim().trim(',', '.', '!', '?')
+                if (command.isNotBlank()) {
+                    sendCommand(command)
+                    updateNotification("Voice command received • JARVIS is processing")
                 } else {
-                    awaitingCommand = false
-                    sendBroadcast(
-                        Intent(ACTION_COMMAND)
-                            .setPackage(packageName)
-                            .putExtra(EXTRA_COMMAND, command)
-                    )
-                    updateNotification("Command heard: $command. Open JARVIS and repeat if it is in the background.")
+                    armedForCommand = true
+                    updateNotification("Wake word heard • listening for your command")
                 }
             }
-            scheduleRestart(450)
+        } else {
+            armedForCommand = false
+            sendCommand(phrase)
+            updateNotification("Say “Hey JARVIS” to activate")
         }
     }
 
-    private fun startRecognition() {
-        if (restarting || recognizer == null) return
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-        }
-        runCatching { recognizer?.startListening(intent) }
-            .onFailure { scheduleRestart(1200) }
-    }
-
-    private fun scheduleRestart(delay: Long) {
-        if (restarting) return
-        restarting = true
-        handler.postDelayed({
-            restarting = false
-            startRecognition()
-        }, delay)
+    private fun startAsForeground() {
+        val openApp = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle("JARVIS wake word active")
+            .setContentText("Say “Hey JARVIS”, then speak a command. Tap to open JARVIS.")
+            .setContentIntent(openApp).setOngoing(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setPriority(NotificationCompat.PRIORITY_LOW).build()
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        } else startForeground(NOTIFICATION_ID, notification)
     }
 
     private fun createChannel() {
@@ -121,24 +124,42 @@ class JarvisWakeWordService : Service() {
         NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("JARVIS wake word active")
-            .setContentText(message)
-            .setContentIntent(
-                PendingIntent.getActivity(
-                    this, 6804, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-            )
-            .setOngoing(true)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .build()
+            .setContentText(message).setOngoing(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE).build()
 
     private fun updateNotification(message: String) {
-        getSystemService(NotificationManager::class.java)
-            .notify(NOTIFICATION_ID, notification(message))
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(message))
+    }
+
+    private fun sendCommand(command: String) {
+        sendBroadcast(Intent(ACTION_COMMAND).setPackage(packageName).putExtra(EXTRA_COMMAND, command))
+    }
+
+    private fun startRecognition() {
+        if (stopped || restarting || recognizer == null) return
+        val request = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+        runCatching { recognizer?.startListening(request) }
+            .onFailure { scheduleRestart(1200L) }
+    }
+
+    private fun scheduleRestart(delay: Long) {
+        if (stopped || restarting) return
+        restarting = true
+        handler.postDelayed({
+            restarting = false
+            startRecognition()
+        }, delay)
     }
 
     override fun onDestroy() {
+        stopped = true
         handler.removeCallbacksAndMessages(null)
+        recognizer?.cancel()
         recognizer?.destroy()
         recognizer = null
         super.onDestroy()
