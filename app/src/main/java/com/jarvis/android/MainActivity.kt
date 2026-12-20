@@ -8,6 +8,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -81,6 +82,8 @@ private fun JarvisApp() {
     var recognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
     var speechOutput by remember { mutableStateOf<TextToSpeech?>(null) }
     var ttsReady by remember { mutableStateOf(false) }
+    var accessibilityEnabled by remember { mutableStateOf(JarvisAccessibilityService.isEnabled(context)) }
+    var deviceControlStatus by remember { mutableStateOf("ACCESSIBILITY CONTROLS DISABLED") }
 
     DisposableEffect(context) {
         if (SpeechRecognizer.isRecognitionAvailable(context)) {
@@ -134,7 +137,7 @@ private fun JarvisApp() {
         }
     }
 
-    val micPermission = rememberLauncherForActivityResult(
+    val accessibilitySettingsLauncher = rememberLauncherForActivityResult(\n        ActivityResultContracts.StartActivityForResult()\n    ) {\n        accessibilityEnabled = JarvisAccessibilityService.isEnabled(context)\n        deviceControlStatus = if (accessibilityEnabled) "ACCESSIBILITY CONTROLS ENABLED" else "ACCESSIBILITY CONTROLS DISABLED"\n    }\n\n    val micPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
@@ -202,12 +205,41 @@ private fun JarvisApp() {
                     Text("${settings.keys.count { it.enabled }} ENABLED KEY(S) / ${settings.keys.size} STORED", color = HudText, fontSize = 13.sp)
                     Text("Preferred model: ${settings.selectedModel}", color = HudText, fontSize = 12.sp)
                     Text("Key failover: ${if (settings.keyFailoverEnabled) "ON" else "OFF"} • Model failover: ${if (settings.modelFailoverEnabled) "ON" else "OFF"}", color = HudMuted, fontSize = 11.sp)
-                    Text("Build 0.3.0 • Android-native voice + Gemini gateway", color = HudMuted, fontSize = 11.sp)
+                    Text("Build 0.4.0 • Voice, Gemini gateway + safe navigation", color = HudMuted, fontSize = 11.sp)
                     Button(
                         onClick = { showSettings = true },
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(containerColor = HudCyan, contentColor = HudBackground)
                     ) { Text("PROVIDER & FAILOVER SETTINGS") }
+                }
+
+
+                Column(
+                    modifier = Modifier.fillMaxWidth().background(HudPanel, RoundedCornerShape(18.dp)).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("DEVICE NAVIGATION", color = HudCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("Optional Android Accessibility service. It cannot read screen content or tap/type in apps. Only the three buttons below trigger navigation.", color = HudMuted, fontSize = 11.sp)
+                    Text(deviceControlStatus, color = if (accessibilityEnabled) Color(0xFF68E6A5) else HudMuted, fontSize = 10.sp)
+                    Button(
+                        onClick = { accessibilitySettingsLauncher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = HudCyan, contentColor = HudBackground)
+                    ) { Text(if (accessibilityEnabled) "REVIEW ACCESSIBILITY SETTINGS" else "ENABLE NAVIGATION SERVICE") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = { deviceControlStatus = if (JarvisAccessibilityService.perform(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)) "BACK ACTION SENT" else "SERVICE NOT ACTIVE" },
+                            enabled = accessibilityEnabled, modifier = Modifier.weight(1f)
+                        ) { Text("BACK") }
+                        Button(
+                            onClick = { deviceControlStatus = if (JarvisAccessibilityService.perform(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME)) "HOME ACTION SENT" else "SERVICE NOT ACTIVE" },
+                            enabled = accessibilityEnabled, modifier = Modifier.weight(1f)
+                        ) { Text("HOME") }
+                        Button(
+                            onClick = { deviceControlStatus = if (JarvisAccessibilityService.perform(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)) "NOTIFICATIONS OPENED" else "SERVICE NOT ACTIVE" },
+                            enabled = accessibilityEnabled, modifier = Modifier.weight(1f)
+                        ) { Text("NOTIFY") }
+                    }
                 }
 
                 Column(
@@ -288,7 +320,7 @@ private fun JarvisApp() {
 
                 Spacer(Modifier.height(8.dp))
                 Text("API keys are encrypted locally with Android Keystore. Prompts are sent to Google only when submitted.", color = HudMuted, fontSize = 10.sp)
-                Text("Voice input uses Android speech recognition after microphone permission is granted. Speech output uses Android TextToSpeech. Screen observation and controlled cross-app actions are not included in this release.", color = HudMuted, fontSize = 10.sp)
+                Text("Voice input uses Android speech recognition after microphone permission is granted. Speech output uses Android TextToSpeech. Screen reading and arbitrary cross-app automation are not included. Accessibility is limited to explicit Home, Back and Notifications actions.", color = HudMuted, fontSize = 10.sp)
             }
         }
     }
