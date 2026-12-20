@@ -170,10 +170,14 @@ private fun JarvisApp() {
                     val command = intent.getStringExtra(JarvisWakeWordService.EXTRA_COMMAND).orEmpty()
                     if (command.isNotBlank()) {
                         prompt = command
-                        val result = JarvisAppCommandRouter.execute(context, command)
-                        answer = result.message
-                        routeStatus = result.status
-                        wakeWordStatus = if (result.launched) "COMMAND EXECUTED" else "COMMAND RECEIVED"
+                        val message = intent.getStringExtra(JarvisWakeWordService.EXTRA_MESSAGE)
+                            ?: "Command received by JARVIS."
+                        val status = intent.getStringExtra(JarvisWakeWordService.EXTRA_STATUS)
+                            ?: "COMMAND RECEIVED"
+                        val launched = intent.getBooleanExtra(JarvisWakeWordService.EXTRA_LAUNCHED, false)
+                        answer = message
+                        routeStatus = status
+                        wakeWordStatus = if (launched) "COMMAND EXECUTED" else "COMMAND RECEIVED"
                     }
                 }
             }
