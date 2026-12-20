@@ -14,6 +14,10 @@ internal object JarvisAppCommandRouter {
         val command = rawCommand.trim()
         val normalized = command.lowercase(Locale.ROOT)
         when {
+            normalized in setOf("stop automation", "stop agent", "cancel automation", "emergency stop") -> {
+                JarvisActionAgent.stop()
+                return JarvisCommandResult("Automation stop requested.", "ACTION AGENT STOP REQUESTED", true)
+            }
             normalized in setOf("open wifi settings", "wifi settings", "open wi-fi settings") -> {
                 return runCatching {
                     context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
