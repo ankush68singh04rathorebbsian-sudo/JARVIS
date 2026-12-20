@@ -2,7 +2,7 @@
 
 Status reflects code in this repository, not aspirational UI labels.
 
-## Foundation — 0.2.0
+## Foundation — 0.4.0
 - [x] Native Kotlin / Compose project.
 - [x] HUD-style command and output screen.
 - [x] Encrypted provider configuration with Android Keystore.
