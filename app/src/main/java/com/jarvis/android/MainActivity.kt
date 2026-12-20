@@ -1,6 +1,8 @@
 package com.jarvis.android
 
 import android.Manifest
+import android.view.View
+import android.widget.FrameLayout
 import android.content.Intent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -15,7 +17,9 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.provider.Settings
-import androidx.activity.ComponentActivity
+import androidx.compose.ui.platform.ComposeView
+import com.getcapacitor.BridgeActivity
+import com.jarvis.capacitor.JarvisBridgePlugin
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -59,10 +63,29 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
-class MainActivity : ComponentActivity() {
+class MainActivity : BridgeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Capacitor owns the WebView bridge; native Kotlin/Compose remains the
+        // primary HUD and privileged Android functionality stays in native code.
+        registerPlugin(JarvisBridgePlugin::class.java)
         super.onCreate(savedInstanceState)
-        setContent { JarvisApp() }
+
+        val host = findViewById<FrameLayout>(android.R.id.content)
+        val webRuntime = host.getChildAt(0)
+        // Keep the Capacitor WebView attached and running beneath the native HUD
+        // so registered JS plugins and the bundled web runtime remain available.
+        webRuntime?.alpha = 0.01f
+
+        val nativeHud = ComposeView(this).apply {
+            setContent { JarvisApp() }
+        }
+        host.addView(
+            nativeHud,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
     }
 }
 
