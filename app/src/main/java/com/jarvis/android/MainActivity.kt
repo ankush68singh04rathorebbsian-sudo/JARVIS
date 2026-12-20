@@ -385,7 +385,7 @@ private fun JarvisApp() {
                                                     mainHandler.post {
                                                         // A failed route may have emitted partial text. Start clean on failover.
                                                         answer = ""
-                                                        speechBuffer.clear()
+                                                        speechBuffer.setLength(0)
                                                         speechOutput?.stop()
                                                         routeStatus = route.uppercase()
                                                     }
@@ -411,7 +411,7 @@ private fun JarvisApp() {
                                                             } else {
                                                                 val trimmed = buffered.trimEnd()
                                                                 if (trimmed.endsWith(".") || trimmed.endsWith("!") || trimmed.endsWith("?")) {
-                                                                    speechBuffer.clear()
+                                                                    speechBuffer.setLength(0)
                                                                     if (ttsReady && trimmed.isNotBlank()) {
                                                                         speechOutput?.speak(trimmed, TextToSpeech.QUEUE_ADD, null, "jarvis-stream")
                                                                         voiceStatus = "SPEAKING LIVE RESPONSE"
