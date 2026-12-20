@@ -1,0 +1,7 @@
+{
+  "appId": "com.jarvis.android",
+  "appName": "JARVIS",
+  "webDir": "public",
+  "bundledWebRuntime": false,
+  "loggingBehavior": "none"
+}
