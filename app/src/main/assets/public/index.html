@@ -1,1 +1,22 @@
-<!doctype html><html><body><h1>JARVIS Shell</h1></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>JARVIS Capacitor Runtime</title>
+</head>
+<body>
+  <main id="jarvis-capacitor-runtime" aria-live="polite">JARVIS native bridge initializing…</main>
+  <script src="jarvis-engine.js"></script>
+  <script>
+    window.addEventListener("load", async () => {
+      try {
+        await window.JarvisEngine.initialize();
+        document.getElementById("jarvis-capacitor-runtime").textContent = "JARVIS Capacitor bridge ready";
+      } catch (_) {
+        document.getElementById("jarvis-capacitor-runtime").textContent = "JARVIS native bridge unavailable";
+      }
+    });
+  </script>
+</body>
+</html>

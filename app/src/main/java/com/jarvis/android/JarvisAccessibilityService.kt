@@ -25,6 +25,8 @@ internal class JarvisAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile private var activeService: JarvisAccessibilityService? = null
 
+        internal fun currentService(): JarvisAccessibilityService? = activeService
+
         fun isEnabled(context: Context): Boolean {
             val expected = ComponentName(context, JarvisAccessibilityService::class.java)
             val enabled = Settings.Secure.getString(

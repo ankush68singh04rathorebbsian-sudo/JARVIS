@@ -81,8 +81,8 @@ class JarvisWakeWordService : Service() {
                 val command = phrase.substring((wake.range.last + 1).coerceAtMost(phrase.length))
                     .trim().trim(',', '.', '!', '?')
                 if (command.isNotBlank()) {
-                    sendCommand(command)
-                    showVoiceCommandNotification(command)
+                    val result = sendCommand(command)
+                    showVoiceCommandNotification(command, result.message)
                 } else {
                     armedForCommand = true
                     updateNotification("Wake word heard • listening for your command")
@@ -90,8 +90,8 @@ class JarvisWakeWordService : Service() {
             }
         } else {
             armedForCommand = false
-            sendCommand(phrase)
-            showVoiceCommandNotification(phrase)
+            val result = sendCommand(phrase)
+            showVoiceCommandNotification(phrase, result.message)
         }
     }
 
@@ -133,11 +133,23 @@ class JarvisWakeWordService : Service() {
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(message))
     }
 
-    private fun sendCommand(command: String) {
-        sendBroadcast(Intent(ACTION_COMMAND).setPackage(packageName).putExtra(EXTRA_COMMAND, command))
+    /**
+     * Execute the recognized command in the foreground service itself. This is
+     * important because the Activity may not be open when the wake phrase is heard.
+     */
+    private fun sendCommand(command: String): JarvisCommandResult {
+        val result = JarvisAppCommandRouter.execute(this, command)
+        sendBroadcast(
+            Intent(ACTION_COMMAND).setPackage(packageName)
+                .putExtra(EXTRA_COMMAND, command)
+                .putExtra(EXTRA_MESSAGE, result.message)
+                .putExtra(EXTRA_STATUS, result.status)
+                .putExtra(EXTRA_LAUNCHED, result.launched)
+        )
+        return result
     }
 
-    private fun showVoiceCommandNotification(command: String) {
+    private fun showVoiceCommandNotification(command: String, outcome: String) {
         val normalized = command.lowercase(Locale.ROOT)
         val appName = when {
             normalized.startsWith("open ") -> command.substringAfter("open ").trim()
@@ -148,7 +160,7 @@ class JarvisWakeWordService : Service() {
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("JARVIS heard: $command")
-            .setContentText("Open JARVIS to process this voice command.")
+            .setContentText(outcome)
             .setContentIntent(
                 PendingIntent.getActivity(
                     this, 6804, Intent(this, MainActivity::class.java),
@@ -157,7 +169,7 @@ class JarvisWakeWordService : Service() {
             )
             .setOngoing(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
-        if (appName.isNotBlank()) {
+        if (appName.isNotBlank() && !outcome.startsWith("Opening ")) {
             val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
             val matches = packageManager.queryIntentActivities(launcher, PackageManager.MATCH_ALL)
             val match = matches.firstOrNull { it.loadLabel(packageManager).toString().equals(appName, true) }
@@ -215,6 +227,9 @@ class JarvisWakeWordService : Service() {
         const val ACTION_COMMAND = "com.jarvis.android.WAKE_COMMAND"
         const val ACTION_STOP = "com.jarvis.android.STOP_WAKE_WORD"
         const val EXTRA_COMMAND = "wake_command"
+        const val EXTRA_MESSAGE = "wake_message"
+        const val EXTRA_STATUS = "wake_status"
+        const val EXTRA_LAUNCHED = "wake_launched"
         private const val CHANNEL_ID = "jarvis_wake_word"
         private const val NOTIFICATION_ID = 6804
         private val WAKE_PATTERN = Regex("\\b(?:hey|ok|okay)\\s+jarvis\\b")

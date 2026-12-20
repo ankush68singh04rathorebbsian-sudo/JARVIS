@@ -1,6 +1,8 @@
 package com.jarvis.android
 
 import android.Manifest
+import android.view.View
+import android.widget.FrameLayout
 import android.content.Intent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -8,12 +10,16 @@ import android.content.IntentFilter
 import android.os.Build
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.provider.Settings
-import androidx.activity.ComponentActivity
+import androidx.compose.ui.platform.ComposeView
+import com.getcapacitor.BridgeActivity
+import com.jarvis.capacitor.JarvisBridgePlugin
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -57,10 +63,31 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
-class MainActivity : ComponentActivity() {
+class MainActivity : BridgeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Capacitor owns the WebView bridge; native Kotlin/Compose remains the
+        // primary HUD and privileged Android functionality stays in native code.
+        registerPlugin(JarvisBridgePlugin::class.java)
         super.onCreate(savedInstanceState)
-        setContent { JarvisApp() }
+
+        val host = findViewById<FrameLayout>(android.R.id.content)
+        val webRuntime = host.getChildAt(0)
+        // Keep the Capacitor WebView attached and running beneath the native HUD
+        // so registered JS plugins and the bundled web runtime remain available.
+        webRuntime?.alpha = 0.01f
+
+        val nativeHud = ComposeView(this).apply {
+            isClickable = true
+            isFocusable = true
+            setContent { JarvisApp() }
+        }
+        host.addView(
+            nativeHud,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
     }
 }
 
@@ -114,8 +141,15 @@ private fun JarvisApp() {
                     listening = false
                     val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
                     if (!spoken.isNullOrBlank()) {
-                        prompt = spoken
-                        voiceStatus = "VOICE INPUT CAPTURED"
+                        val commandResult = JarvisAppCommandRouter.execute(context, spoken)
+                        if (commandResult.status != "VOICE COMMAND NOT RECOGNIZED") {
+                            answer = commandResult.message
+                            routeStatus = commandResult.status
+                            voiceStatus = if (commandResult.launched) "VOICE COMMAND EXECUTED" else "VOICE COMMAND ROUTED"
+                        } else {
+                            prompt = spoken
+                            voiceStatus = "VOICE INPUT CAPTURED"
+                        }
                     } else voiceStatus = "NO SPEECH RESULT"
                 }
                 override fun onPartialResults(partialResults: Bundle?) {
@@ -164,19 +198,36 @@ private fun JarvisApp() {
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(receiverContext: Context?, intent: Intent?) {
-                if (intent?.action == JarvisWakeWordService.ACTION_COMMAND) {
-                    val command = intent.getStringExtra(JarvisWakeWordService.EXTRA_COMMAND).orEmpty()
-                    if (command.isNotBlank()) {
-                        prompt = command
-                        val result = JarvisAppCommandRouter.execute(context, command)
-                        answer = result.message
-                        routeStatus = result.status
-                        wakeWordStatus = if (result.launched) "COMMAND EXECUTED" else "COMMAND RECEIVED"
+                val received = intent ?: return
+                when (received.action) {
+                    JarvisWakeWordService.ACTION_COMMAND -> {
+                        val command = received.getStringExtra(JarvisWakeWordService.EXTRA_COMMAND).orEmpty()
+                        if (command.isNotBlank()) {
+                            prompt = command
+                            val message = received.getStringExtra(JarvisWakeWordService.EXTRA_MESSAGE)
+                                ?: "Command received by JARVIS."
+                            val status = received.getStringExtra(JarvisWakeWordService.EXTRA_STATUS)
+                                ?: "COMMAND RECEIVED"
+                            val launched = received.getBooleanExtra(JarvisWakeWordService.EXTRA_LAUNCHED, false)
+                            answer = message
+                            routeStatus = status
+                            wakeWordStatus = if (launched) "COMMAND EXECUTED" else "COMMAND RECEIVED"
+                        }
+                    }
+                    JarvisActionDevice.ACTION_AGENT_EVENT -> {
+                        val message = received.getStringExtra(JarvisActionDevice.EXTRA_AGENT_MESSAGE).orEmpty()
+                        if (message.isNotBlank()) {
+                            answer = message
+                            routeStatus = "ACTION ANDROID AGENT"
+                        }
                     }
                 }
             }
         }
-        val filter = IntentFilter(JarvisWakeWordService.ACTION_COMMAND)
+        val filter = IntentFilter().apply {
+            addAction(JarvisWakeWordService.ACTION_COMMAND)
+            addAction(JarvisActionDevice.ACTION_AGENT_EVENT)
+        }
         if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
         else {
             @Suppress("DEPRECATION")
@@ -265,7 +316,7 @@ private fun JarvisApp() {
                     Text("${settings.keys.count { it.enabled }} ENABLED KEY(S) / ${settings.keys.size} STORED", color = HudText, fontSize = 13.sp)
                     Text("Preferred model: ${settings.selectedModel}", color = HudText, fontSize = 12.sp)
                     Text("Key failover: ${if (settings.keyFailoverEnabled) "ON" else "OFF"} • Model failover: ${if (settings.modelFailoverEnabled) "ON" else "OFF"}", color = HudMuted, fontSize = 11.sp)
-                    Text("Build 0.6.0 • Wake word + app launch voice commands", color = HudMuted, fontSize = 11.sp)
+                    Text("Build 0.8.0 • Capacitor bridge + live Gemini stream + Action agent", color = HudMuted, fontSize = 11.sp)
                     Button(
                         onClick = { showSettings = true },
                         modifier = Modifier.fillMaxWidth(),
@@ -291,7 +342,7 @@ private fun JarvisApp() {
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text("DEVICE NAVIGATION", color = HudCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Text("Optional Android Accessibility service. It cannot read screen content or tap/type in apps. Only the three buttons below trigger navigation.", color = HudMuted, fontSize = 11.sp)
+                    Text("Action Android screen agent: visible app text/labels are sent to Gemini only when you start a task; it can tap, type and scroll. To automate another app, leave that app visible and say “Hey JARVIS” with your task. Password values are never read. Sensitive actions fail closed until an explicit confirmation UI is available.", color = HudMuted, fontSize = 11.sp)
                     Text(deviceControlStatus, color = if (accessibilityEnabled) Color(0xFF68E6A5) else HudMuted, fontSize = 10.sp)
                     Button(
                         onClick = { accessibilitySettingsLauncher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
@@ -312,6 +363,44 @@ private fun JarvisApp() {
                             enabled = accessibilityEnabled, modifier = Modifier.weight(1f)
                         ) { Text("NOTIFY") }
                     }
+                    Button(
+                        onClick = {
+                            val task = prompt.trim()
+                            deviceControlStatus = when {
+                                !accessibilityEnabled -> "ENABLE SCREEN AUTOMATION FIRST"
+                                task.isBlank() -> "ENTER A SCREEN TASK IN THE COMMAND BOX BELOW"
+                                JarvisActionAgent.start(context, task, com.jarvis.android.actioncore.Mode.DRY_RUN) ->
+                                    "DRY-RUN PLAN STARTED • NO ACTIONS WILL BE PERFORMED"
+                                else -> "AGENT COULD NOT START • CHECK GEMINI KEYS"
+                            }
+                        },
+                        enabled = accessibilityEnabled,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = HudPanel, contentColor = HudCyan)
+                    ) { Text("PLAN CURRENT SCREEN TASK") }
+                    Button(
+                        onClick = {
+                            val task = prompt.trim()
+                            deviceControlStatus = when {
+                                !accessibilityEnabled -> "ENABLE SCREEN AUTOMATION FIRST"
+                                task.isBlank() -> "ENTER A SCREEN TASK IN THE COMMAND BOX BELOW"
+                                JarvisActionAgent.start(context, task, com.jarvis.android.actioncore.Mode.ACT) ->
+                                    "ACTION AGENT RUNNING • HIGH-RISK OPERATIONS BLOCKED"
+                                else -> "AGENT COULD NOT START • CHECK GEMINI KEYS"
+                            }
+                        },
+                        enabled = accessibilityEnabled,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = HudCyan, contentColor = HudBackground)
+                    ) { Text("RUN SAFE SCREEN TASK") }
+                    Button(
+                        onClick = {
+                            JarvisActionAgent.stop()
+                            deviceControlStatus = "STOP REQUEST SENT TO ACTION AGENT"
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7A2635), contentColor = HudText)
+                    ) { Text("STOP / EMERGENCY HALT") }
                 }
 
                 Column(
@@ -369,10 +458,59 @@ private fun JarvisApp() {
                                             append("User: ")
                                             append(request)
                                         }
+                                        val speechBuffer = StringBuilder()
+                                        val mainHandler = Handler(Looper.getMainLooper())
                                         val result = withContext(Dispatchers.IO) {
-                                            gateway.ask(settings, contextualPrompt) { route ->
-                                                scope.launch { routeStatus = route.uppercase() }
-                                            }
+                                            gateway.askStreaming(
+                                                settings,
+                                                contextualPrompt,
+                                                onRoute = { route ->
+                                                    mainHandler.post {
+                                                        // A failed route may have emitted partial text. Start clean on failover.
+                                                        answer = ""
+                                                        speechBuffer.setLength(0)
+                                                        speechOutput?.stop()
+                                                        routeStatus = route.uppercase()
+                                                    }
+                                                },
+                                                onText = { delta ->
+                                                    mainHandler.post {
+                                                        answer += delta
+                                                        speechBuffer.append(delta)
+                                                        var drain = true
+                                                        while (drain) {
+                                                            val buffered = speechBuffer.toString()
+                                                            val words = Regex("\\S+").findAll(buffered).toList()
+                                                            if (words.size >= 10) {
+                                                                val end = words[9].range.last
+                                                                if (end < buffered.lastIndex && buffered[end + 1].isWhitespace()) {
+                                                                    val chunk = buffered.substring(0, end + 1).trim()
+                                                                    speechBuffer.delete(0, end + 1)
+                                                                    if (ttsReady && chunk.isNotBlank()) {
+                                                                        speechOutput?.speak(chunk, TextToSpeech.QUEUE_ADD, null, "jarvis-stream")
+                                                                        voiceStatus = "SPEAKING LIVE RESPONSE"
+                                                                    }
+                                                                } else drain = false
+                                                            } else {
+                                                                val trimmed = buffered.trimEnd()
+                                                                if (trimmed.endsWith(".") || trimmed.endsWith("!") || trimmed.endsWith("?")) {
+                                                                    speechBuffer.setLength(0)
+                                                                    if (ttsReady && trimmed.isNotBlank()) {
+                                                                        speechOutput?.speak(trimmed, TextToSpeech.QUEUE_ADD, null, "jarvis-stream")
+                                                                        voiceStatus = "SPEAKING LIVE RESPONSE"
+                                                                    }
+                                                                }
+                                                                drain = false
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            )
+                                        }
+                                        val finalSpeech = speechBuffer.toString().trim()
+                                        if (ttsReady && finalSpeech.isNotBlank()) {
+                                            speechOutput?.speak(finalSpeech, TextToSpeech.QUEUE_ADD, null, "jarvis-stream-final")
+                                            voiceStatus = "SPEAKING LIVE RESPONSE"
                                         }
                                         answer = result.text
                                         history = (history + listOf(JarvisChatTurn("user", request), JarvisChatTurn("assistant", result.text))).takeLast(40)
@@ -397,7 +535,7 @@ private fun JarvisApp() {
                     modifier = Modifier.fillMaxWidth().background(HudPanel, RoundedCornerShape(18.dp)).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("INTELLIGENCE OUTPUT", color = HudCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("INTELLIGENCE OUTPUT • LIVE STREAM", color = HudCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     Text(routeStatus, color = HudMuted, fontSize = 10.sp)
                     Text(answer, color = HudText, fontSize = 14.sp)
                 }

@@ -31,6 +31,13 @@ internal object GeminiFailureClassifier {
 
 internal fun interface GeminiTransport {
     fun generate(model: String, apiKey: String, prompt: String): String
+
+    /** Default adapter keeps deterministic test transports compatible. */
+    fun stream(model: String, apiKey: String, prompt: String, onText: (String) -> Unit): String {
+        val result = generate(model, apiKey, prompt)
+        onText(result)
+        return result
+    }
 }
 
 internal class GeminiFailoverGateway(
@@ -44,6 +51,13 @@ internal class GeminiFailoverGateway(
         settings: GeminiProviderSettings,
         prompt: String,
         onRoute: (String) -> Unit = {}
+    ): GeminiAnswer = askStreaming(settings, prompt, onRoute) {}
+
+    fun askStreaming(
+        settings: GeminiProviderSettings,
+        prompt: String,
+        onRoute: (String) -> Unit = {},
+        onText: (String) -> Unit
     ): GeminiAnswer {
         require(prompt.isNotBlank()) { "Prompt is empty." }
         val keys = settings.keys.filter { it.enabled && it.secret.isNotBlank() }
@@ -68,7 +82,7 @@ internal class GeminiFailoverGateway(
                 attempts++
                 onRoute("Trying $model with ${key.label}")
                 try {
-                    val text = transport.generate(model, key.secret, prompt)
+                    val text = transport.stream(model, key.secret, prompt, onText)
                     return GeminiAnswer(text, model, key.label, attempts)
                 } catch (error: GeminiHttpException) {
                     val safeMessage = error.providerMessage.replace(key.secret, "[redacted]")
@@ -105,9 +119,17 @@ internal class GeminiFailoverGateway(
 }
 
 private object GeminiRestTransport : GeminiTransport {
-    override fun generate(model: String, apiKey: String, prompt: String): String {
+    override fun generate(model: String, apiKey: String, prompt: String): String =
+        buildString { stream(model, apiKey, prompt) { append(it) } }
+
+    override fun stream(
+        model: String,
+        apiKey: String,
+        prompt: String,
+        onText: (String) -> Unit
+    ): String {
         val endpoint = URL(
-            "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
+            "https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse"
         )
         val payload = JSONObject()
             .put(
@@ -122,9 +144,10 @@ private object GeminiRestTransport : GeminiTransport {
         val connection = (endpoint.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 15_000
-            readTimeout = 60_000
+            readTimeout = 120_000
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            setRequestProperty("Accept", "text/event-stream")
             setRequestProperty("x-goog-api-key", apiKey)
         }
 
@@ -133,26 +156,40 @@ private object GeminiRestTransport : GeminiTransport {
                 it.write(payload.toString().toByteArray(Charsets.UTF_8))
             }
             val status = connection.responseCode
-            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             if (status !in 200..299) {
+                val body = connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
                 val message = runCatching {
                     JSONObject(body).optJSONObject("error")?.optString("message")
                 }.getOrNull().orEmpty().ifBlank { "Provider rejected the request." }
                 throw GeminiHttpException(status, message)
             }
-            return JSONObject(body)
-                .optJSONArray("candidates")
-                ?.optJSONObject(0)
-                ?.optJSONObject("content")
-                ?.optJSONArray("parts")
-                ?.let { parts ->
-                    (0 until parts.length()).mapNotNull { parts.optJSONObject(it)?.optString("text") }
-                        .filter(String::isNotBlank)
-                        .joinToString("\n")
+
+            val accumulated = StringBuilder()
+            connection.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                lines.forEach { line ->
+                    if (!line.startsWith("data:")) return@forEach
+                    val data = line.removePrefix("data:").trim()
+                    if (data.isEmpty() || data == "[DONE]") return@forEach
+                    val delta = runCatching {
+                        val parts = JSONObject(data)
+                            .optJSONArray("candidates")
+                            ?.optJSONObject(0)
+                            ?.optJSONObject("content")
+                            ?.optJSONArray("parts")
+                        if (parts == null) "" else
+                            (0 until parts.length()).mapNotNull { index ->
+                                parts.optJSONObject(index)?.optString("text")?.takeIf(String::isNotBlank)
+                            }.joinToString("")
+                    }.getOrDefault("")
+                    if (delta.isNotEmpty()) {
+                        accumulated.append(delta)
+                        onText(delta)
+                    }
                 }
-                ?.takeIf(String::isNotBlank)
-                ?: "Gemini returned no text. The response may have been blocked or empty."
+            }
+            return accumulated.toString().ifBlank {
+                "Gemini returned no text. The response may have been blocked or empty."
+            }
         } finally {
             connection.disconnect()
         }

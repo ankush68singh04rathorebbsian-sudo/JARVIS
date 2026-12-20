@@ -4,6 +4,10 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val jarvisKeystorePath = System.getenv("JARVIS_KEYSTORE_FILE")
+val jarvisKeystoreFile = jarvisKeystorePath?.let { file(it) }
+val hasStableJarvisSigning = jarvisKeystoreFile?.isFile == true
+
 android {
     namespace = "com.jarvis.android"
     compileSdk = 35
@@ -12,8 +16,36 @@ android {
         applicationId = "com.jarvis.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.6.0"
+        versionCode = 8
+        versionName = "0.8.0"
+    }
+
+    signingConfigs {
+        if (hasStableJarvisSigning) {
+            create("jarvisStable") {
+                storeFile = jarvisKeystoreFile
+                storePassword = System.getenv("JARVIS_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("JARVIS_KEY_ALIAS")
+                keyPassword = System.getenv("JARVIS_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            if (hasStableJarvisSigning) {
+                signingConfig = signingConfigs.getByName("jarvisStable")
+            }
+        }
+        release {
+            isMinifyEnabled = false
+            if (hasStableJarvisSigning) {
+                signingConfig = signingConfigs.getByName("jarvisStable")
+            } else {
+                // Local development fallback only. CI warns when this is used.
+                signingConfig = signingConfigs.getByName("debug")
+            }
+        }
     }
 
     buildFeatures {
@@ -31,7 +63,15 @@ android {
 }
 
 dependencies {
-    implementation("com.capacitorjs:android:9.2.0")
+    implementation("com.capacitorjs:core:6.2.2")
+    // Capacitor 6 exposes these AndroidX/Cordova APIs through its native bridge.
+    implementation("androidx.appcompat:appcompat:1.6.1")
+    implementation("androidx.core:core:1.12.0")
+    implementation("androidx.activity:activity:1.8.0")
+    implementation("androidx.fragment:fragment:1.6.2")
+    implementation("androidx.coordinatorlayout:coordinatorlayout:1.2.0")
+    implementation("androidx.webkit:webkit:1.9.0")
+    implementation("org.apache.cordova:framework:10.1.1")
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.compose.ui:ui")

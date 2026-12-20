@@ -14,6 +14,10 @@ internal object JarvisAppCommandRouter {
         val command = rawCommand.trim()
         val normalized = command.lowercase(Locale.ROOT)
         when {
+            normalized in setOf("stop automation", "stop agent", "cancel automation", "emergency stop") -> {
+                JarvisActionAgent.stop()
+                return JarvisCommandResult("Automation stop requested.", "ACTION AGENT STOP REQUESTED", true)
+            }
             normalized in setOf("open wifi settings", "wifi settings", "open wi-fi settings") -> {
                 return runCatching {
                     context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -42,9 +46,62 @@ internal object JarvisAppCommandRouter {
             normalized.startsWith("launch ") -> command.substringAfter("launch ").trim()
             normalized.startsWith("start ") -> command.substringAfter("start ").trim()
             else -> ""
+        }.removeSuffix(" app").trim()
+        val multiStepOpen = appName.isNotBlank() &&
+            (normalized.contains(" and ") || normalized.contains(" then "))
+        if (multiStepOpen && JarvisAccessibilityService.isEnabled(context)) {
+            val started = JarvisActionAgent.start(
+                context,
+                command,
+                com.jarvis.android.actioncore.Mode.ACT
+            )
+            if (started) return JarvisCommandResult(
+                "Starting the screen task. I will open the requested app and continue with safe visible actions.",
+                "ACTION AGENT RUNNING",
+                true
+            )
         }
-        if (appName.isBlank()) return JarvisCommandResult(
-            "Try “Open app name”, or use Home, Back and Notifications voice commands.", "VOICE COMMAND NOT RECOGNIZED")
+        if (multiStepOpen && !JarvisAccessibilityService.isEnabled(context)) {
+            val firstApp = appName.substringBefore(" and ").substringBefore(" then ").trim()
+            val opened = execute(context, "open $firstApp")
+            return if (opened.launched) opened.copy(
+                message = "${opened.message} Enable JARVIS Screen Automation to continue the multi-step task.",
+                status = "APP OPENED • SCREEN AUTOMATION NOT ENABLED"
+            ) else opened
+        }
+        if (appName.isBlank()) {
+            val automationIntent = normalized.startsWith("read screen") ||
+                normalized.startsWith("find ") || normalized.startsWith("search ") ||
+                normalized.startsWith("tap ") || normalized.startsWith("click ") ||
+                normalized.startsWith("scroll ") || normalized.startsWith("swipe ") ||
+                normalized.startsWith("select ") || normalized.startsWith("turn on ") ||
+                normalized.startsWith("turn off ") || normalized.startsWith("type ")
+            if (automationIntent) {
+                if (!JarvisAccessibilityService.isEnabled(context)) {
+                    return JarvisCommandResult(
+                        "Enable JARVIS Screen Automation in Android Accessibility settings first.",
+                        "SCREEN AUTOMATION NOT ENABLED"
+                    )
+                }
+                val started = JarvisActionAgent.start(
+                    context,
+                    command,
+                    com.jarvis.android.actioncore.Mode.ACT
+                )
+                return if (started) JarvisCommandResult(
+                    "Starting screen automation. High-risk actions will be blocked until you confirm them.",
+                    "ACTION AGENT RUNNING",
+                    true
+                ) else JarvisCommandResult(
+                    "Screen automation is not connected yet. Reopen JARVIS and try again.",
+                    "ACTION AGENT UNAVAILABLE"
+                )
+            }
+            return JarvisCommandResult(
+                "Try “Open app name”, Home, Back, Notifications, or a screen task such as “Read screen”.",
+                "VOICE COMMAND NOT RECOGNIZED"
+            )
+        }
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val candidates = context.packageManager.queryIntentActivities(launcher, PackageManager.MATCH_ALL)
         val match = candidates.firstOrNull { it.loadLabel(context.packageManager).toString().equals(appName, true) }

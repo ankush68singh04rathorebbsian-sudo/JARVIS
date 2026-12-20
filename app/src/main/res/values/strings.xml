@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="accessibility_service_description">Allows JARVIS to perform only user-triggered Android navigation actions: Home, Back, and Notifications. It does not read screen content, type, tap controls, or monitor activity.</string>
+    <string name="accessibility_service_description">Allows JARVIS to read visible accessibility labels and perform screen actions only after the user enables this service and starts an automation task. Password field values are excluded; sensitive actions are blocked pending confirmation. The service is not a general monitoring tool.</string>
     <string name="wake_word_service_description">Keeps an explicitly enabled microphone foreground service active to listen for the Hey JARVIS phrase. A persistent notification is shown while listening.</string>
 </resources>
