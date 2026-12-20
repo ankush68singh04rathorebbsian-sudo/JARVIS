@@ -168,10 +168,10 @@ private fun JarvisApp() {
                     val command = intent.getStringExtra(JarvisWakeWordService.EXTRA_COMMAND).orEmpty()
                     if (command.isNotBlank()) {
                         prompt = command
-                        val result = JarvisAppCommandRouter.execute(context, command)
-                        answer = result.message
-                        routeStatus = result.status
-                        wakeWordStatus = if (result.launched) "COMMAND EXECUTED" else "COMMAND RECEIVED"
+                        val result = JarvisCommandRouter.execute(context, command)
+                        answer = result
+                        routeStatus = "VOICE COMMAND RECEIVED"
+                        wakeWordStatus = "COMMAND PROCESSED"
                     }
                 }
             }
