@@ -1,34 +1,44 @@
 # JARVIS — Android voice and screen assistant
 
-JARVIS is an Android-first personal assistant inspired by the observe → plan → safety-check → act architecture of [Freefall](https://github.com/walidboulanouar/freefall). It is an independent Kotlin/Android implementation, not an official Freefall port.
+JARVIS is a native-first Android assistant with a registered Capacitor runtime and an adapted [Action Android](https://github.com/Manishkumarsingh41/action-android) observe → plan → safety-check → act core.
 
 **Target:** Samsung Galaxy M17 5G first; Android 8.0+ baseline.  
-**Current release line:** 0.7.0. The working vertical slice includes the native HUD shell, encrypted multi-key configuration, Gemini text requests, configurable key/model failover, push-to-talk, opt-in wake-word listening, installed-app launches and Android text-to-speech. Screen capture and arbitrary cross-app UI automation are not included in this release.
+**Application ID:** `com.jarvis.android` (keep stable for in-place updates).  
+**Integration build line:** 0.8.0.
 
-## What works now
+## Current implementation
 
-- Native Kotlin + Jetpack Compose app.
-- Add and remove multiple Gemini API keys (up to 12 slots); enable or disable each slot.
-- Keys and provider settings encrypted at rest with AES-GCM and Android Keystore.
-- Configurable preferred Gemini model and ordered model fallback list.
-- Independent switches for API-key failover and model failover.
-- Configurable per-key/per-model cooldown after HTTP 429.
-- Automatic key rotation on authentication and quota/rate-limit errors.
-- Model fallback on model-not-found, unsupported-model, and provider-unavailable responses.
-- Route status shown in the app (model, key label, and attempt count); secrets are never displayed in full.
-- Push-to-talk speech input through Android speech recognition (microphone permission required).
-- Optional “Hey JARVIS” listener using a visible microphone foreground service. Say “Hey JARVIS”, then your command, or say both together.
-- Voice commands to open installed apps by their launcher name, plus Android Settings, Wi-Fi and Bluetooth settings.
-- Voice navigation commands for Back, Home and Notifications when the optional navigation AccessibilityService is enabled.\n- Explicit tap-to-speak response output through Android TextToSpeech.\n- Optional AccessibilityService navigation controls for Home, Back and Notifications. The service cannot retrieve screen content, tap UI elements, or type.
-- Recent conversation history stored encrypted with Android Keystore and a user-accessible clear control.\n- Offline app shell; Gemini requests correctly require internet.
+- Native Kotlin + Jetpack Compose HUD hosted by a Capacitor `BridgeActivity`; bundled web assets initialize the registered `JarvisBridge` plugin.
+- Existing Gemini multi-key gateway and AES-GCM + Android Keystore encrypted provider configuration are retained. Gemini keys are not copied to WebView storage.
+- Configurable Gemini model priority, independent key/model failover, and per-key/model cooldown after HTTP 429.
+- Gemini `streamGenerateContent` SSE transport: response deltas appear in the HUD as they arrive and Android TextToSpeech queues speech in approximately 10-word chunks (or at sentence boundaries). A failover route clears partial output before starting the next route.
+- Optional “Hey JARVIS” foreground microphone service. App launch commands are executed by the service even when the HUD Activity is not open; Android may still block background activity launches, in which case use the notification/open-app affordance or repeat with JARVIS visible.
+- Launch installed apps by launcher label, plus Android Settings, Wi-Fi and Bluetooth settings; Back, Home and Notifications voice commands.
+- Adapted Action Android core: incremental command parser, screen element model, screen reader, instant command grammar, planner loop and safety gate.
+- JARVIS accessibility adapter can read visible accessibility labels and perform supported tap, long-press, swipe, scroll, text-entry and app-open actions after the user explicitly enables the service.
+- Password field values are excluded from screen reading and password-field typing is blocked.
+- Agent defaults to Dry Run in the screen-task planner. Act mode is explicitly started by the user; high-risk commands that need confirmation fail closed because a dedicated confirmation UI is not yet implemented.
+- Recent conversation history remains encrypted locally and can be cleared from the app.
 
-## Failover behavior
+## Screen automation setup
+
+1. Open JARVIS and enable **Screen Automation** from the Android Accessibility settings.
+2. Keep the task within the currently visible app and describe the intended result clearly.
+3. Use **PLAN CURRENT SCREEN TASK** first. Dry Run does not tap or type.
+4. Use **RUN SAFE SCREEN TASK** only when you want low-risk actions to be performed. Sensitive operations (send, submit, delete, purchase, payment, credentials, etc.) are refused until an explicit confirmation interface is implemented.
+5. Disable the Accessibility service in Android Settings whenever you do not need screen automation.
+
+The current JARVIS adapter uses accessibility text and element IDs. It does not provide screenshot vision in this integration slice; image-only controls or apps with poor accessibility labels may not be actionable. Do not use it for unattended operation.
+
+## Streaming behavior
+
+JARVIS uses Gemini's server-sent-event streaming endpoint. Each text delta is appended to the output immediately. Speech is queued in short chunks (around ten completed words) so the device begins speaking before the full response is generated. This is true incremental output, not simulated typing after a complete response.
+
+## Gemini failover
 
 For each request JARVIS tries the preferred model first, then the configured model priority list. Within a model, it tries enabled keys in order. HTTP 401/403 temporarily marks a key unavailable; HTTP 429 cools down that key for that model and moves to the next key. If the model itself is unavailable (for example, a model-specific 404 or service 503), JARVIS moves to the next configured model.
 
-The cooldown is scoped to a key+model pair so a key can still be tried against a different model if the provider's quota is model-specific. Cooldown state is held in the running app process; restarting the app clears the in-memory cooldown timer.
-
-**Important:** Multiple keys from the same Google Cloud project may share quota. Switching keys does not guarantee more capacity and is not a quota bypass. JARVIS respects provider responses and reports when every configured route fails.
+Multiple keys from the same Google Cloud project may share quota. Switching keys does not guarantee more capacity and is not a quota bypass. JARVIS respects provider responses and reports when every configured route fails.
 
 ## Build
 
@@ -38,60 +48,42 @@ Requirements: JDK 17, Android SDK 35, Gradle 8.9.
 gradle :app:testDebugUnitTest :app:assembleDebug
 ```
 
-APK output: `app/build/outputs/apk/debug/app-debug.apk`.
+APK output: `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions runs the unit tests and packages a debug APK.
 
-GitHub Actions runs unit tests and builds a debug APK on pushes, pull requests, and manual dispatch. Download `jarvis-debug-apk` from the workflow run's Artifacts section.
+## Data retention and signing
 
-## Configure
+For in-place APK updates, all of the following must remain true:
 
-1. Install and open JARVIS.
-2. Open **Provider & Failover Settings**.
-3. Add your Gemini API keys one by one. Give each a label and toggle it on/off as needed.
-4. Enter model IDs one per line, in priority order. Set the preferred model to one of those IDs.
-5. Toggle key failover and model failover independently. Set the 429 cooldown (10 seconds to 24 hours).
-6. Save, then submit a prompt.
+- Install the update over the existing app; do not uninstall or clear app data.
+- Keep `applicationId = "com.jarvis.android"`.
+- Sign every update with the exact same signing certificate as the installed app.
+- Keep Android Keystore aliases and encrypted preference formats stable.
 
-Default model IDs are editable and may vary by API access, account, region, and retirement schedule. Confirm current availability in Google's official [Gemini model documentation](https://ai.google.dev/gemini-api/docs/models).
+GitHub Actions supports a persistent signing key through repository secrets:
 
-**Never commit API keys.** Add them only inside the app. Do not send them in issues, screenshots, commits, or chat messages.
+- `JARVIS_KEYSTORE_BASE64`
+- `JARVIS_KEYSTORE_PASSWORD`
+- `JARVIS_KEY_ALIAS`
+- `JARVIS_KEY_PASSWORD`
 
-## Android permissions and safety boundaries
+Without the matching existing signing key, a CI APK is not guaranteed to install over an earlier build. A newly created key cannot replace the signing certificate of an installed app. Do not install a build until its signature is verified against the APK already on the device.
 
-Wake-word listening requires microphone permission and runs only after the user explicitly enables it; Android shows a persistent foreground-service notification. It uses the device's configured Android speech-recognition provider, so it is not guaranteed offline and may increase battery use. Voice app launches use Android's launcher app list. Android can block launching another app while JARVIS is backgrounded; use the OPEN APP action in the JARVIS notification, or reopen JARVIS and repeat the command. Screen reading/capture requires MediaProjection consent; overlays require the overlay permission. JARVIS will not silently grant or bypass these system controls. Sending messages, deleting data, purchases, payments, credential entry, and other sensitive actions must require clear confirmation.
+Android Keystore keys are device-bound. An in-place update preserves them, but uninstalling the app or clearing app data may make encrypted keys/history unrecoverable. WebView storage is not a backup system. Gemini API keys remain in the native encrypted store and must never be moved to WebView `localStorage`.
 
-## Architecture and project notes
+## Permissions and privacy
+
+Wake-word listening requires microphone permission and runs only after explicit user enablement with a persistent foreground notification. The device speech-recognition provider may require network access and can use battery.
+
+Screen automation requires the user to enable JARVIS in Android Accessibility settings. The service reads visible accessibility labels for the active screen only when a task is run. Password values are not read. High-risk operations fail closed; review every task and keep the service disabled when not in use.
+
+## Upstream attribution
+
+The Action Android core files are adapted under the MIT license. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [licenses/ACTION-ANDROID-MIT.txt](licenses/ACTION-ANDROID-MIT.txt).
+
+## Project docs
 
 - [ARCHITECTURE.md](ARCHITECTURE.md)
 - [ROADMAP.md](ROADMAP.md)
 - [docs/FAILOVER_DESIGN.md](docs/FAILOVER_DESIGN.md)
 - [docs/FREEFALL_ANDROID_MAPPING.md](docs/FREEFALL_ANDROID_MAPPING.md)
-- [SECURITY.md](SECURITY.md)
-
-## License
-
-MIT. The upstream Freefall MIT notice is retained. JARVIS's Android implementation is maintained independently.
-
-
-## Safe app updates and Capacitor
-
-JARVIS keeps its native Android application identity (`com.jarvis.android`) while Capacitor is used as the hybrid web/native integration layer. The existing Compose HUD, native voice services, encrypted provider settings and conversation history remain native components; the Capacitor web assets are kept separate from secret storage.
-
-For an APK update to retain app-private data, all of the following must remain true:
-
-- Install the update over the existing app; do not uninstall first or clear JARVIS storage.
-- Keep `applicationId = "com.jarvis.android"`.
-- Sign every distributed update with the exact same signing certificate as the installed app.
-- Keep the existing Android Keystore aliases and encrypted preference formats stable.
-
-The GitHub Actions workflow supports a persistent signing key through repository Actions secrets:
-
-- `JARVIS_KEYSTORE_BASE64`: base64-encoded JKS/PKCS12 keystore file.
-- `JARVIS_KEYSTORE_PASSWORD`
-- `JARVIS_KEY_ALIAS`
-- `JARVIS_KEY_PASSWORD`
-
-Without these secrets, CI still builds a development APK using the runner's debug key, but GitHub-hosted runners are disposable. Such APKs are **not guaranteed to be installable as in-place updates** of APKs from earlier runs. Configure the same stable keystore before distributing repeat updates. A newly created signing key cannot replace the signing key of an already-installed app; Android will reject the update if the certificates differ.
-
-Capacitor/WebView preferences can survive ordinary in-place APK updates when the app identity and signature remain unchanged. They are not a backup system: uninstalling or clearing app data removes them. Never put Gemini API keys in WebView `localStorage` or the Capacitor bridge's ordinary preference store. Gemini keys remain in JARVIS's existing AES-GCM + Android Keystore storage.
-
-**Important limitation:** Android Keystore keys are device-bound. An in-place app update preserves them, but uninstalling the app, clearing its data, or moving its encrypted preferences to another device can make existing encrypted data unrecoverable. Export/restore across devices requires a separate, explicitly designed migration flow.
+- [docs/UPDATE_AND_DATA_RETENTION.md](docs/UPDATE_AND_DATA_RETENTION.md)
