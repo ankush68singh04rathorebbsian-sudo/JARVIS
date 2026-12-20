@@ -1,0 +1,13 @@
+{
+  "name": "jarvis-capacitor-shell",
+  "private": true,
+  "version": "0.6.0",
+  "scripts": {
+    "cap:sync": "npx cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/cli": "^9.2.0",
+    "@capacitor/core": "^9.2.0"
+  }
+}
