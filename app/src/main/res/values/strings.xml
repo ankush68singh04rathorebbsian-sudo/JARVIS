@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_description">Allows JARVIS to perform only user-triggered Android navigation actions: Home, Back, and Notifications. It does not read screen content, type, tap controls, or monitor activity.</string>
+</resources>
