@@ -54,12 +54,21 @@ internal class JarvisActionProvider(
 }
 
 internal object JarvisActionAgent {
+    @Volatile private var activeAgent: Agent? = null
+
+    fun isRunning(): Boolean = activeAgent != null
+
+    fun stop() {
+        activeAgent?.stop("Stopped by user.")
+    }
+
     fun start(context: android.content.Context, task: String, mode: Mode = Mode.DRY_RUN): Boolean {
         if (task.isBlank()) return false
         val service = JarvisAccessibilityService.currentService() ?: return false
         val settings = ProviderConfigStore.load(context)
         if (settings.keys.none { it.enabled && it.secret.isNotBlank() }) return false
 
+        if (activeAgent != null) return false
         Thread({
             val device = JarvisActionDevice(service)
             val provider = JarvisActionProvider(settings, GeminiFailoverGateway(), device)
@@ -70,7 +79,13 @@ internal object JarvisActionAgent {
                 maxTokens = 900,
                 confirmations = true
             )
-            Agent(provider, device, config).run(task)
+            val agent = Agent(provider, device, config)
+            activeAgent = agent
+            try {
+                agent.run(task)
+            } finally {
+                activeAgent = null
+            }
         }, "jarvis-action-agent").apply {
             isDaemon = true
             start()
