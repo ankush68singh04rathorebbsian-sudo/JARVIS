@@ -55,6 +55,7 @@ internal class JarvisActionProvider(
 
 internal object JarvisActionAgent {
     @Volatile private var activeAgent: Agent? = null
+    private val startGuard = AtomicBoolean(false)
 
     fun isRunning(): Boolean = activeAgent != null
 
@@ -68,7 +69,7 @@ internal object JarvisActionAgent {
         val settings = ProviderConfigStore.load(context)
         if (settings.keys.none { it.enabled && it.secret.isNotBlank() }) return false
 
-        if (activeAgent != null) return false
+        if (!startGuard.compareAndSet(false, true)) return false
         Thread({
             val device = JarvisActionDevice(service)
             val provider = JarvisActionProvider(settings, GeminiFailoverGateway(), device)
@@ -85,6 +86,7 @@ internal object JarvisActionAgent {
                 agent.run(task)
             } finally {
                 activeAgent = null
+                startGuard.set(false)
             }
         }, "jarvis-action-agent").apply {
             isDaemon = true
