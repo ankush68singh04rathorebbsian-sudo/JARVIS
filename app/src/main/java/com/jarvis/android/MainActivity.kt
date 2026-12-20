@@ -306,7 +306,7 @@ private fun JarvisApp() {
                     Text("${settings.keys.count { it.enabled }} ENABLED KEY(S) / ${settings.keys.size} STORED", color = HudText, fontSize = 13.sp)
                     Text("Preferred model: ${settings.selectedModel}", color = HudText, fontSize = 12.sp)
                     Text("Key failover: ${if (settings.keyFailoverEnabled) "ON" else "OFF"} • Model failover: ${if (settings.modelFailoverEnabled) "ON" else "OFF"}", color = HudMuted, fontSize = 11.sp)
-                    Text("Build 0.6.0 • Wake word + app launch voice commands", color = HudMuted, fontSize = 11.sp)
+                    Text("Build 0.8.0 • Capacitor bridge + live Gemini stream + Action agent", color = HudMuted, fontSize = 11.sp)
                     Button(
                         onClick = { showSettings = true },
                         modifier = Modifier.fillMaxWidth(),
