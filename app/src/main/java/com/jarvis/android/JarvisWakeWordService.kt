@@ -96,6 +96,7 @@ class JarvisWakeWordService : Service() {
     }
 
     private fun startAsForeground() {
+        isRunning = true
         val openApp = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -148,6 +149,12 @@ class JarvisWakeWordService : Service() {
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("JARVIS heard: $command")
             .setContentText("Open JARVIS to process this voice command.")
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    this, 6804, Intent(this, MainActivity::class.java),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            )
             .setOngoing(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
         if (appName.isNotBlank()) {
