@@ -383,6 +383,14 @@ private fun JarvisApp() {
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(containerColor = HudCyan, contentColor = HudBackground)
                     ) { Text("RUN SAFE SCREEN TASK") }
+                    Button(
+                        onClick = {
+                            JarvisActionAgent.stop()
+                            deviceControlStatus = "STOP REQUEST SENT TO ACTION AGENT"
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7A2635), contentColor = HudText)
+                    ) { Text("STOP / EMERGENCY HALT") }
                 }
 
                 Column(
