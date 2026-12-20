@@ -2,15 +2,20 @@
 
 ## Product direction
 
-JARVIS adapts the Freefall agent loop to Android: observe the user's explicitly shared context, plan a task, validate the plan against a policy gate, execute only permitted Android actions, and report the result. Freefall's macOS/desktop runtime is not a drop-in Android dependency.
+JARVIS is a native-first Android assistant with a Capacitor WebView bridge. Its screen automation adapts the observe → plan → safety-check → act loop from Action Android while retaining JARVIS's own voice, Gemini gateway, encrypted key storage and Compose HUD.
 
-## Current implementation
+## Implemented layers
 
-- **Presentation:** Jetpack Compose HUD shell.
+- **Presentation:** Jetpack Compose HUD hosted above the registered Capacitor BridgeActivity WebView.
+- **Capacitor:** bundled Android public web runtime, capacitor.config.json, registered JarvisBridge plugin and non-secret local state API.
 - **Provider configuration:** editable Gemini API-key slots and ordered model list.
 - **Secret storage:** AES-GCM encrypted settings; non-exportable AES key held by Android Keystore.
-- **Provider gateway:** transport abstraction, typed HTTP failures, API-key rotation, model fallback, configurable cooldown.
-- **Offline:** app shell and settings remain local; remote Gemini generation requires connectivity.
+- **Provider gateway:** Gemini SSE streamGenerateContent, incremental text deltas, key rotation, model fallback and configurable cooldown.
+- **Voice:** push-to-talk, optional foreground “Hey JARVIS” listener, app launching and Android TextToSpeech.
+- **Action core:** adapted Action Android planner loop, command parser, instant command grammar, screen element model, screen reader and safety gate.
+- **Android adapter:** user-enabled AccessibilityService reads visible accessibility labels and supports selected tap, long-press, swipe, scroll, type and app-open actions.
+- **Safety:** dry-run planning; password values excluded; password typing blocked; high-risk confirmation requests fail closed until a dedicated confirmation UI exists; visible stop control and voice stop command.
+- **Offline:** native shell, local settings and encrypted history remain on-device; Gemini-powered responses and agent planning require connectivity.
 - **Build:** GitHub Actions runs unit tests and assembles a debug APK.
 
 ## Provider routing
@@ -22,25 +27,29 @@ JARVIS adapts the Freefall agent loop to Android: observe the user's explicitly 
 5. On 429, cool down that key for that model and try another key.
 6. On model-specific 400/404 or 503, advance to the next model.
 7. Do not rotate credentials for ordinary malformed-prompt errors or generic network failures.
-8. Return the successful model/key label and attempt count; never expose the secret.
+8. Stream response deltas to the HUD and queue speech in short chunks; retain the full response for conversation history.
 
-Cooldown is currently in-memory for the lifetime of the gateway instance. A process restart resets timers. Keys sharing a Google project can share quotas; key rotation is not an entitlement or quota bypass.
+Keys sharing a Google project can share quotas; key rotation is not an entitlement or quota bypass.
 
-## Planned agent layers
+## Screen automation flow
 
-- **Observation:** explicit prompt first; later opt-in push-to-talk, SpeechRecognizer, and MediaProjection.
-- **Planner:** provider-independent request/result contract; model output is untrusted input.
-- **Policy gate:** allowlisted actions, parameter validation, cancellation, and confirmation for irreversible/sensitive actions.
-- **Android adapters:** intents for supported app/system actions; user-enabled AccessibilityService for visible UI interaction.
-- **HUD:** lifecycle-aware foreground/overlay surfaces only after the relevant system permissions.
-- **Recovery:** bounded retries, timeouts, task state, event log without secrets, and graceful offline behavior.
+1. The user enables JARVIS Screen Automation in Android Accessibility settings.
+2. The user explicitly starts a task from the HUD or wake-word command.
+3. ScreenReader extracts visible accessibility elements; password values are omitted.
+4. Agent creates command lines incrementally; Commands validates them and SafetyGate evaluates risk.
+5. Dry Run plans without acting. Act mode executes only supported Android actions.
+6. If the safety gate requests confirmation, the current adapter refuses the action until a visible confirmation UI is available.
+7. The user can stop the run from the HUD or say “Hey JARVIS, stop automation”.
+
+**Current limitation:** this adapter does not yet capture screenshots or provide image-based vision. It relies on accessibility text and element IDs. Some apps expose little or no accessibility metadata. Visible app text may be sent to Gemini only when the user starts a screen task.
 
 ## Security invariants
 
 - Never silently grant Android permissions or bypass OS restrictions.
-- Never store provider secrets in Git, logs, analytics, or crash reports.
+- Never store provider secrets in Git, logs, analytics, WebView localStorage or plain SharedPreferences.
 - Do not execute model-generated arbitrary shell/code.
 - Treat screen contents and model responses as untrusted.
-- Require confirmation before sending, deleting, purchasing, paying, changing security settings, or entering credentials.
-- Provide a visible stop/cancel path for any future automation.
-- Do not claim a feature is available until its Android implementation and tests exist.
+- Password field values are never read or typed by the Action adapter.
+- Fail closed when a sensitive action needs confirmation; do not pretend confirmation occurred.
+- Keep a visible stop/cancel path for automation.
+- Android may block background app launches; use the notification affordance or bring JARVIS to the foreground.
