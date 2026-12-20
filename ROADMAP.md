@@ -2,7 +2,7 @@
 
 Status reflects code in this repository, not aspirational UI labels.
 
-## Foundation — 0.5.0
+## Foundation — 0.6.0
 - [x] Native Kotlin / Compose project.
 - [x] HUD-style command and output screen.
 - [x] Encrypted provider configuration with Android Keystore.
@@ -13,10 +13,13 @@ Status reflects code in this repository, not aspirational UI labels.
 - [x] Unit tests for key rotation and model fallback.
 - [ ] Physical-device verification on Samsung Galaxy M17 5G.
 
-## Agent capabilities — planned
+## Agent capabilities
 - [ ] Provider/model catalog refresh from official API and compatibility check.
 - [x] Encrypted local conversation history with in-app delete control.
 - [x] Push-to-talk voice input with explicit microphone permission.
+- [x] Opt-in Hey JARVIS phrase listener via a visible microphone foreground service.
+- [x] Allowlisted app opening and Android Settings / Wi-Fi / Bluetooth settings commands.
+- [x] Voice Back / Home / Notifications commands through optional navigation service.
 - [x] Text-to-speech output (system voice).
 - [ ] Screen capture through MediaProjection consent.
 - [x] AccessibilityService with clear enablement status and navigation-only allowlist (Home, Back, Notifications); no screen-content access.
