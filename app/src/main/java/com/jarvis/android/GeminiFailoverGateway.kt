@@ -43,7 +43,6 @@ internal class GeminiFailoverGateway(
     fun ask(
         settings: GeminiProviderSettings,
         prompt: String,
-        nowMs: Long = System.currentTimeMillis(),
         onRoute: (String) -> Unit = {}
     ): GeminiAnswer {
         require(prompt.isNotBlank()) { "Prompt is empty." }
@@ -72,7 +71,8 @@ internal class GeminiFailoverGateway(
                     val text = transport.generate(model, key.secret, prompt)
                     return GeminiAnswer(text, model, key.label, attempts)
                 } catch (error: GeminiHttpException) {
-                    failures += "$model / ${key.label}: HTTP ${error.status} — ${error.providerMessage}"
+                    val safeMessage = error.providerMessage.replace(key.secret, "[redacted]")
+                    failures += "$model / ${key.label}: HTTP ${error.status} — $safeMessage"
                     when {
                         GeminiFailureClassifier.isKeyFailure(error.status) -> {
                             invalidKeyCooldownUntil[key.id] = System.currentTimeMillis() + 3_600_000L
@@ -97,7 +97,7 @@ internal class GeminiFailoverGateway(
             throw IllegalStateException("All configured keys are currently cooling down. Wait for the configured cooldown or review key status.")
         }
         throw IllegalStateException(
-            "All configured key/model routes failed after $attempts attempt(s). "
+            "All configured key/model routes failed after $attempts attempt(s). " +
                 failures.takeLast(4).joinToString(" | ") +
                 " Check key validity, model access, project quota, network and cooldown settings."
         )
