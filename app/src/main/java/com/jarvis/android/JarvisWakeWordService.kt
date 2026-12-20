@@ -195,12 +195,15 @@ class JarvisWakeWordService : Service() {
         recognizer?.cancel()
         recognizer?.destroy()
         recognizer = null
+        isRunning = false
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
+        @Volatile var isRunning: Boolean = false
+            private set
         const val ACTION_START = "com.jarvis.android.START_WAKE_WORD"
         const val ACTION_COMMAND = "com.jarvis.android.WAKE_COMMAND"
         const val ACTION_STOP = "com.jarvis.android.STOP_WAKE_WORD"
