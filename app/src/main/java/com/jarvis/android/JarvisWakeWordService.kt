@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Bundle
@@ -81,7 +82,7 @@ class JarvisWakeWordService : Service() {
                     .trim().trim(',', '.', '!', '?')
                 if (command.isNotBlank()) {
                     sendCommand(command)
-                    updateNotification("Voice command received • JARVIS is processing")
+                    showVoiceCommandNotification(command)
                 } else {
                     armedForCommand = true
                     updateNotification("Wake word heard • listening for your command")
@@ -90,7 +91,7 @@ class JarvisWakeWordService : Service() {
         } else {
             armedForCommand = false
             sendCommand(phrase)
-            updateNotification("Say “Hey JARVIS” to activate")
+            showVoiceCommandNotification(phrase)
         }
     }
 
@@ -133,6 +134,38 @@ class JarvisWakeWordService : Service() {
 
     private fun sendCommand(command: String) {
         sendBroadcast(Intent(ACTION_COMMAND).setPackage(packageName).putExtra(EXTRA_COMMAND, command))
+    }
+
+    private fun showVoiceCommandNotification(command: String) {
+        val normalized = command.lowercase(Locale.ROOT)
+        val appName = when {
+            normalized.startsWith("open ") -> command.substringAfter("open ").trim()
+            normalized.startsWith("launch ") -> command.substringAfter("launch ").trim()
+            normalized.startsWith("start ") -> command.substringAfter("start ").trim()
+            else -> ""
+        }
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle("JARVIS heard: $command")
+            .setContentText("Open JARVIS to process this voice command.")
+            .setOngoing(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+        if (appName.isNotBlank()) {
+            val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val matches = packageManager.queryIntentActivities(launcher, PackageManager.MATCH_ALL)
+            val match = matches.firstOrNull { it.loadLabel(packageManager).toString().equals(appName, true) }
+                ?: matches.firstOrNull { it.loadLabel(packageManager).toString().contains(appName, true) }
+            val launchIntent = match?.let { packageManager.getLaunchIntentForPackage(it.activityInfo.packageName) }
+            if (launchIntent != null) {
+                val pending = PendingIntent.getActivity(
+                    this, 6805, launchIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                builder.setContentText("Tap OPEN APP to launch ${match.loadLabel(packageManager)}.")
+                    .addAction(android.R.drawable.ic_menu_view, "OPEN APP", pending)
+            }
+        }
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, builder.build())
     }
 
     private fun startRecognition() {
