@@ -2,6 +2,10 @@ package com.jarvis.android
 
 import android.Manifest
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
+import android.os.Build
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.speech.RecognitionListener
@@ -85,6 +89,8 @@ private fun JarvisApp() {
     var ttsReady by remember { mutableStateOf(false) }
     var accessibilityEnabled by remember { mutableStateOf(JarvisAccessibilityService.isEnabled(context)) }
     var deviceControlStatus by remember { mutableStateOf("ACCESSIBILITY CONTROLS DISABLED") }
+    var wakeWordEnabled by remember { mutableStateOf(false) }
+    var wakeWordStatus by remember { mutableStateOf("WAKE WORD STANDBY") }
 
     DisposableEffect(context) {
         if (SpeechRecognizer.isRecognitionAvailable(context)) {
@@ -138,7 +144,60 @@ private fun JarvisApp() {
         }
     }
 
-    val accessibilitySettingsLauncher = rememberLauncherForActivityResult(\n        ActivityResultContracts.StartActivityForResult()\n    ) {\n        accessibilityEnabled = JarvisAccessibilityService.isEnabled(context)\n        deviceControlStatus = if (accessibilityEnabled) "ACCESSIBILITY CONTROLS ENABLED" else "ACCESSIBILITY CONTROLS DISABLED"\n    }\n\n    val micPermission = rememberLauncherForActivityResult(
+    val accessibilitySettingsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        accessibilityEnabled = JarvisAccessibilityService.isEnabled(context)
+        deviceControlStatus = if (accessibilityEnabled) "ACCESSIBILITY CONTROLS ENABLED" else "ACCESSIBILITY CONTROLS DISABLED"
+    }
+
+    val wakeMicPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            ContextCompat.startForegroundService(context, Intent(context, JarvisWakeWordService::class.java).apply { action = JarvisWakeWordService.ACTION_START })
+            wakeWordEnabled = true
+            wakeWordStatus = "LISTENING FOR HEY JARVIS"
+        } else wakeWordStatus = "MICROPHONE PERMISSION DENIED"
+    }
+
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context?, intent: Intent?) {
+                if (intent?.action == JarvisWakeWordService.ACTION_COMMAND) {
+                    val command = intent.getStringExtra(JarvisWakeWordService.EXTRA_COMMAND).orEmpty()
+                    if (command.isNotBlank()) {
+                        prompt = command
+                        val result = JarvisAppCommandRouter.execute(context, command)
+                        answer = result.message
+                        routeStatus = result.status
+                        wakeWordStatus = if (result.launched) "COMMAND EXECUTED" else "COMMAND RECEIVED"
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter(JarvisWakeWordService.ACTION_COMMAND)
+        if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else {
+            @Suppress("DEPRECATION")
+            context.registerReceiver(receiver, filter)
+        }
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
+    }
+
+    fun toggleWakeWord() {
+        if (wakeWordEnabled) {
+            context.stopService(Intent(context, JarvisWakeWordService::class.java))
+            wakeWordEnabled = false
+            wakeWordStatus = "WAKE WORD LISTENING STOPPED"
+        } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            ContextCompat.startForegroundService(context, Intent(context, JarvisWakeWordService::class.java).apply { action = JarvisWakeWordService.ACTION_START })
+            wakeWordEnabled = true
+            wakeWordStatus = "LISTENING FOR HEY JARVIS"
+        } else wakeMicPermission.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    val micPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
@@ -206,7 +265,7 @@ private fun JarvisApp() {
                     Text("${settings.keys.count { it.enabled }} ENABLED KEY(S) / ${settings.keys.size} STORED", color = HudText, fontSize = 13.sp)
                     Text("Preferred model: ${settings.selectedModel}", color = HudText, fontSize = 12.sp)
                     Text("Key failover: ${if (settings.keyFailoverEnabled) "ON" else "OFF"} • Model failover: ${if (settings.modelFailoverEnabled) "ON" else "OFF"}", color = HudMuted, fontSize = 11.sp)
-                    Text("Build 0.5.0 • Voice, encrypted memory + safe navigation", color = HudMuted, fontSize = 11.sp)
+                    Text("Build 0.6.0 • Wake word + app launch voice commands", color = HudMuted, fontSize = 11.sp)
                     Button(
                         onClick = { showSettings = true },
                         modifier = Modifier.fillMaxWidth(),
@@ -214,6 +273,18 @@ private fun JarvisApp() {
                     ) { Text("PROVIDER & FAILOVER SETTINGS") }
                 }
 
+
+                Column(
+                    modifier = Modifier.fillMaxWidth().background(HudPanel, RoundedCornerShape(18.dp)).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("HEY JARVIS • VOICE CONTROL", color = HudCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("Optional foreground microphone service. Say “Hey JARVIS”, then “Open YouTube” or another installed app name. Android displays an ongoing notification while listening.", color = HudMuted, fontSize = 11.sp)
+                    Text(wakeWordStatus, color = if (wakeWordEnabled) Color(0xFF68E6A5) else HudMuted, fontSize = 10.sp)
+                    Button(onClick = { toggleWakeWord() }, modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = if (wakeWordEnabled) Color(0xFFFF7043) else HudCyan, contentColor = HudBackground)
+                    ) { Text(if (wakeWordEnabled) "STOP HEY JARVIS LISTENING" else "ENABLE HEY JARVIS") }
+                }
 
                 Column(
                     modifier = Modifier.fillMaxWidth().background(HudPanel, RoundedCornerShape(18.dp)).padding(16.dp),
@@ -359,7 +430,7 @@ private fun JarvisApp() {
 
                 Spacer(Modifier.height(8.dp))
                 Text("API keys are encrypted locally with Android Keystore. Prompts are sent to Google only when submitted.", color = HudMuted, fontSize = 10.sp)
-                Text("Voice input uses Android speech recognition after microphone permission is granted. Speech output uses Android TextToSpeech. Screen reading and arbitrary cross-app automation are not included. Accessibility is limited to explicit Home, Back and Notifications actions. Recent conversation history is stored encrypted locally and can be cleared from the app.", color = HudMuted, fontSize = 10.sp)
+                Text("Voice recognition uses the device speech service and may require network access. Hey JARVIS listening is optional, foreground-notified and manually stoppable. App launching and navigation commands are limited to Android-visible launchable apps and explicit navigation actions. No hidden monitoring or arbitrary UI tapping is performed. Recent conversation history is encrypted locally and can be cleared from the app.", color = HudMuted, fontSize = 10.sp)
             }
         }
     }
