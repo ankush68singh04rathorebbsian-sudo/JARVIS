@@ -3,7 +3,7 @@
 JARVIS is an Android-first personal assistant inspired by the observe → plan → safety-check → act architecture of [Freefall](https://github.com/walidboulanouar/freefall). It is an independent Kotlin/Android implementation, not an official Freefall port.
 
 **Target:** Samsung Galaxy M17 5G first; Android 8.0+ baseline.  
-**Current release line:** 0.6.0. The working vertical slice includes the native HUD shell, encrypted multi-key configuration, Gemini text requests, configurable key/model failover, push-to-talk, opt-in wake-word listening, installed-app launches and Android text-to-speech. Screen capture and arbitrary cross-app UI automation are not included in this release.
+**Current release line:** 0.7.0. The working vertical slice includes the native HUD shell, encrypted multi-key configuration, Gemini text requests, configurable key/model failover, push-to-talk, opt-in wake-word listening, installed-app launches and Android text-to-speech. Screen capture and arbitrary cross-app UI automation are not included in this release.
 
 ## What works now
 
@@ -70,3 +70,28 @@ Wake-word listening requires microphone permission and runs only after the user 
 ## License
 
 MIT. The upstream Freefall MIT notice is retained. JARVIS's Android implementation is maintained independently.
+
+
+## Safe app updates and Capacitor
+
+JARVIS keeps its native Android application identity (`com.jarvis.android`) while Capacitor is used as the hybrid web/native integration layer. The existing Compose HUD, native voice services, encrypted provider settings and conversation history remain native components; the Capacitor web assets are kept separate from secret storage.
+
+For an APK update to retain app-private data, all of the following must remain true:
+
+- Install the update over the existing app; do not uninstall first or clear JARVIS storage.
+- Keep `applicationId = "com.jarvis.android"`.
+- Sign every distributed update with the exact same signing certificate as the installed app.
+- Keep the existing Android Keystore aliases and encrypted preference formats stable.
+
+The GitHub Actions workflow supports a persistent signing key through repository Actions secrets:
+
+- `JARVIS_KEYSTORE_BASE64`: base64-encoded JKS/PKCS12 keystore file.
+- `JARVIS_KEYSTORE_PASSWORD`
+- `JARVIS_KEY_ALIAS`
+- `JARVIS_KEY_PASSWORD`
+
+Without these secrets, CI still builds a development APK using the runner's debug key, but GitHub-hosted runners are disposable. Such APKs are **not guaranteed to be installable as in-place updates** of APKs from earlier runs. Configure the same stable keystore before distributing repeat updates. A newly created signing key cannot replace the signing key of an already-installed app; Android will reject the update if the certificates differ.
+
+Capacitor/WebView preferences can survive ordinary in-place APK updates when the app identity and signature remain unchanged. They are not a backup system: uninstalling or clearing app data removes them. Never put Gemini API keys in WebView `localStorage` or the Capacitor bridge's ordinary preference store. Gemini keys remain in JARVIS's existing AES-GCM + Android Keystore storage.
+
+**Important limitation:** Android Keystore keys are device-bound. An in-place app update preserves them, but uninstalling the app, clearing its data, or moving its encrypted preferences to another device can make existing encrypted data unrecoverable. Export/restore across devices requires a separate, explicitly designed migration flow.
