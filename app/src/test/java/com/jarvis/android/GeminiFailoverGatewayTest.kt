@@ -73,4 +73,32 @@ class GeminiFailoverGatewayTest {
 
         assertEquals(1, attempts)
     }
+
+    @Test fun forwardsIncrementalResponseDeltas() {
+        val transport = object : GeminiTransport {
+            override fun generate(model: String, apiKey: String, prompt: String): String = "unused"
+            override fun stream(
+                model: String,
+                apiKey: String,
+                prompt: String,
+                onText: (String) -> Unit
+            ): String {
+                onText("JARVIS is")
+                onText(" responding live.")
+                return "JARVIS is responding live."
+            }
+        }
+        val gateway = GeminiFailoverGateway(transport)
+        val settings = GeminiProviderSettings(
+            keys = listOf(GeminiKeySlot(id = "a", label = "A", secret = "key-a")),
+            models = listOf("gemini-test-fast"),
+            selectedModel = "gemini-test-fast"
+        )
+        val deltas = mutableListOf<String>()
+
+        val answer = gateway.askStreaming(settings, "hello", onText = deltas::add)
+
+        assertEquals(listOf("JARVIS is", " responding live."), deltas)
+        assertEquals("JARVIS is responding live.", answer.text)
+    }
 }
