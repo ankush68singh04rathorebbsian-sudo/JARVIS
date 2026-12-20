@@ -1,26 +1,31 @@
-# Roadmap
+# JARVIS Roadmap
 
-This is an implementation tracker, not a claim that planned features already work.
+Status reflects code in this repository, not aspirational UI labels.
 
-## Foundation
-- [x] Native Android / Kotlin / Compose project.
-- [x] Dark HUD-style starting screen.
-- [x] Encrypted Gemini key storage using Android Keystore.
-- [x] Gemini text request path with visible errors.
-- [x] Offline shell and honest cloud-status messaging.
-- [ ] Build verification on a physical Samsung Galaxy M17 5G.
+## Foundation — 0.2.0
+- [x] Native Kotlin / Compose project.
+- [x] HUD-style command and output screen.
+- [x] Encrypted provider configuration with Android Keystore.
+- [x] Multiple API-key slots, per-key enable/disable.
+- [x] Ordered, customizable Gemini model selection.
+- [x] Independent key and model failover switches.
+- [x] Per-key/per-model quota cooldown setting.
+- [x] Unit tests for key rotation and model fallback.
+- [ ] Physical-device verification on Samsung Galaxy M17 5G.
 
-## Next milestones
-- [ ] Provider interface separated from the UI; configurable model selection.
-- [ ] Conversation history with local-only storage and clear/delete controls.
-- [ ] Explicit microphone permission and push-to-talk voice input.
-- [ ] Screen capture using MediaProjection consent flow.
-- [ ] Accessibility service with visible enablement state, action allowlist, cancellation and confirmation gate.
-- [ ] Local task/event store and recovery handling.
-- [ ] Thermal and battery-aware workload throttling using supported Android APIs.
-- [ ] HUD overlay, only after explicit overlay permission.
-- [ ] Automated tests for secret storage, provider parsing, policy checks and offline behavior.
+## Agent capabilities — planned
+- [ ] Provider/model catalog refresh from official API and compatibility check.
+- [ ] Conversation history with local-only storage and delete controls.
+- [ ] Push-to-talk voice input with explicit microphone permission.
+- [ ] Text-to-speech output and configurable voice.
+- [ ] Screen capture through MediaProjection consent.
+- [ ] AccessibilityService with clear enablement status and strict action allowlist.
+- [ ] Observe → plan → policy-check → execute loop.
+- [ ] User confirmation for irreversible or sensitive actions.
+- [ ] Foreground task service, cancellation, timeout, and recovery.
+- [ ] HUD overlay with explicit overlay permission.
+- [ ] Battery/thermal-aware throttling and diagnostics.
 
-## Device and platform realities
+## Platform constraints
 
-Android may restrict background microphone use, overlays, screen capture, and accessibility operations. Each capability will be implemented through the supported Android API and explicit user consent. No app can promise unrestricted control of the operating system.
+Android may restrict background microphone access, screen capture, overlays, and accessibility operations. Each capability must use supported Android APIs and explicit user consent. No app can promise unrestricted control of Android.
