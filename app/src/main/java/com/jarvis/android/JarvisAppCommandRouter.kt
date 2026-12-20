@@ -43,8 +43,39 @@ internal object JarvisAppCommandRouter {
             normalized.startsWith("start ") -> command.substringAfter("start ").trim()
             else -> ""
         }
-        if (appName.isBlank()) return JarvisCommandResult(
-            "Try “Open app name”, or use Home, Back and Notifications voice commands.", "VOICE COMMAND NOT RECOGNIZED")
+        if (appName.isBlank()) {
+            val automationIntent = normalized.startsWith("read screen") ||
+                normalized.startsWith("find ") || normalized.startsWith("search ") ||
+                normalized.startsWith("tap ") || normalized.startsWith("click ") ||
+                normalized.startsWith("scroll ") || normalized.startsWith("swipe ") ||
+                normalized.startsWith("select ") || normalized.startsWith("turn on ") ||
+                normalized.startsWith("turn off ") || normalized.startsWith("type ")
+            if (automationIntent) {
+                if (!JarvisAccessibilityService.isEnabled(context)) {
+                    return JarvisCommandResult(
+                        "Enable JARVIS Screen Automation in Android Accessibility settings first.",
+                        "SCREEN AUTOMATION NOT ENABLED"
+                    )
+                }
+                val started = JarvisActionAgent.start(
+                    context,
+                    command,
+                    com.jarvis.android.actioncore.Mode.ACT
+                )
+                return if (started) JarvisCommandResult(
+                    "Starting screen automation. High-risk actions will be blocked until you confirm them.",
+                    "ACTION AGENT RUNNING",
+                    true
+                ) else JarvisCommandResult(
+                    "Screen automation is not connected yet. Reopen JARVIS and try again.",
+                    "ACTION AGENT UNAVAILABLE"
+                )
+            }
+            return JarvisCommandResult(
+                "Try “Open app name”, Home, Back, Notifications, or a screen task such as “Read screen”.",
+                "VOICE COMMAND NOT RECOGNIZED"
+            )
+        }
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val candidates = context.packageManager.queryIntentActivities(launcher, PackageManager.MATCH_ALL)
         val match = candidates.firstOrNull { it.loadLabel(context.packageManager).toString().equals(appName, true) }
