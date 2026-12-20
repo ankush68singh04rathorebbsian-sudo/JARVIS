@@ -124,7 +124,7 @@ private fun JarvisApp() {
                                     try {
                                         val result = withContext(Dispatchers.IO) {
                                             gateway.ask(settings, request) { route ->
-                                                routeStatus = route.uppercase()
+                                                scope.launch { routeStatus = route.uppercase() }
                                             }
                                         }
                                         answer = result.text
