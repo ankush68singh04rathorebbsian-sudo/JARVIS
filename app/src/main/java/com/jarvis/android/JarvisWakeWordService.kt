@@ -24,6 +24,7 @@ class JarvisWakeWordService : Service() {
     private var recognizer: SpeechRecognizer? = null
     private val handler = Handler(Looper.getMainLooper())
     private var restarting = false
+    private var awaitingCommand = false
 
     override fun onCreate() {
         super.onCreate()
@@ -63,18 +64,24 @@ class JarvisWakeWordService : Service() {
                 ?.firstOrNull().orEmpty()
             val normalized = phrase.lowercase(Locale.ROOT)
             val wakeMatch = WAKE_PATTERN.find(normalized)
-            if (wakeMatch != null) {
-                val command = normalized.substring(wakeMatch.range.last + 1)
-                    .trim().trim(',', '.', '!', '?')
-                sendBroadcast(
-                    Intent(ACTION_COMMAND)
-                        .setPackage(packageName)
-                        .putExtra(EXTRA_COMMAND, command)
-                )
-                updateNotification(
-                    if (command.isBlank()) "Wake word heard — say a command" else
-                        "Command heard: $command. Open JARVIS to execute."
-                )
+            val command = when {
+                wakeMatch != null -> normalized.substring(wakeMatch.range.last + 1).trim().trim(',', '.', '!', '?')
+                awaitingCommand -> normalized.trim().trim(',', '.', '!', '?')
+                else -> ""
+            }
+            if (wakeMatch != null || awaitingCommand) {
+                if (command.isBlank()) {
+                    awaitingCommand = true
+                    updateNotification("Wake word heard — say your command")
+                } else {
+                    awaitingCommand = false
+                    sendBroadcast(
+                        Intent(ACTION_COMMAND)
+                            .setPackage(packageName)
+                            .putExtra(EXTRA_COMMAND, command)
+                    )
+                    updateNotification("Command heard: $command. Open JARVIS and repeat if it is in the background.")
+                }
             }
             scheduleRestart(450)
         }
@@ -115,6 +122,12 @@ class JarvisWakeWordService : Service() {
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("JARVIS wake word active")
             .setContentText(message)
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    this, 6804, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            )
             .setOngoing(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .build()
@@ -134,6 +147,7 @@ class JarvisWakeWordService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
+        const val ACTION_START = "com.jarvis.android.START_WAKE_WORD"
         const val ACTION_COMMAND = "com.jarvis.android.WAKE_COMMAND"
         const val ACTION_STOP = "com.jarvis.android.STOP_WAKE_WORD"
         const val EXTRA_COMMAND = "wake_command"
