@@ -189,23 +189,35 @@ private fun JarvisApp() {
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(receiverContext: Context?, intent: Intent?) {
-                if (intent?.action == JarvisWakeWordService.ACTION_COMMAND) {
-                    val command = intent.getStringExtra(JarvisWakeWordService.EXTRA_COMMAND).orEmpty()
-                    if (command.isNotBlank()) {
-                        prompt = command
-                        val message = intent.getStringExtra(JarvisWakeWordService.EXTRA_MESSAGE)
-                            ?: "Command received by JARVIS."
-                        val status = intent.getStringExtra(JarvisWakeWordService.EXTRA_STATUS)
-                            ?: "COMMAND RECEIVED"
-                        val launched = intent.getBooleanExtra(JarvisWakeWordService.EXTRA_LAUNCHED, false)
-                        answer = message
-                        routeStatus = status
-                        wakeWordStatus = if (launched) "COMMAND EXECUTED" else "COMMAND RECEIVED"
+                when (intent?.action) {
+                    JarvisWakeWordService.ACTION_COMMAND -> {
+                        val command = intent.getStringExtra(JarvisWakeWordService.EXTRA_COMMAND).orEmpty()
+                        if (command.isNotBlank()) {
+                            prompt = command
+                            val message = intent.getStringExtra(JarvisWakeWordService.EXTRA_MESSAGE)
+                                ?: "Command received by JARVIS."
+                            val status = intent.getStringExtra(JarvisWakeWordService.EXTRA_STATUS)
+                                ?: "COMMAND RECEIVED"
+                            val launched = intent.getBooleanExtra(JarvisWakeWordService.EXTRA_LAUNCHED, false)
+                            answer = message
+                            routeStatus = status
+                            wakeWordStatus = if (launched) "COMMAND EXECUTED" else "COMMAND RECEIVED"
+                        }
+                    }
+                    JarvisActionDevice.ACTION_AGENT_EVENT -> {
+                        val message = intent.getStringExtra(JarvisActionDevice.EXTRA_AGENT_MESSAGE).orEmpty()
+                        if (message.isNotBlank()) {
+                            answer = message
+                            routeStatus = "ACTION ANDROID AGENT"
+                        }
                     }
                 }
             }
         }
-        val filter = IntentFilter(JarvisWakeWordService.ACTION_COMMAND)
+        val filter = IntentFilter().apply {
+            addAction(JarvisWakeWordService.ACTION_COMMAND)
+            addAction(JarvisActionDevice.ACTION_AGENT_EVENT)
+        }
         if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
         else {
             @Suppress("DEPRECATION")
@@ -320,7 +332,7 @@ private fun JarvisApp() {
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text("DEVICE NAVIGATION", color = HudCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Text("Optional Android Accessibility service. It cannot read screen content or tap/type in apps. Only the three buttons below trigger navigation.", color = HudMuted, fontSize = 11.sp)
+                    Text("Action Android screen agent: reads visible accessibility labels, then can tap, type and scroll. Password values are never read. Sensitive actions fail closed until an explicit confirmation UI is available.", color = HudMuted, fontSize = 11.sp)
                     Text(deviceControlStatus, color = if (accessibilityEnabled) Color(0xFF68E6A5) else HudMuted, fontSize = 10.sp)
                     Button(
                         onClick = { accessibilitySettingsLauncher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
@@ -341,6 +353,36 @@ private fun JarvisApp() {
                             enabled = accessibilityEnabled, modifier = Modifier.weight(1f)
                         ) { Text("NOTIFY") }
                     }
+                    Button(
+                        onClick = {
+                            val task = prompt.trim()
+                            deviceControlStatus = when {
+                                !accessibilityEnabled -> "ENABLE SCREEN AUTOMATION FIRST"
+                                task.isBlank() -> "ENTER A SCREEN TASK IN THE COMMAND BOX BELOW"
+                                JarvisActionAgent.start(context, task, com.jarvis.android.actioncore.Mode.DRY_RUN) ->
+                                    "DRY-RUN PLAN STARTED • NO ACTIONS WILL BE PERFORMED"
+                                else -> "AGENT COULD NOT START • CHECK GEMINI KEYS"
+                            }
+                        },
+                        enabled = accessibilityEnabled,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = HudPanel, contentColor = HudCyan)
+                    ) { Text("PLAN CURRENT SCREEN TASK") }
+                    Button(
+                        onClick = {
+                            val task = prompt.trim()
+                            deviceControlStatus = when {
+                                !accessibilityEnabled -> "ENABLE SCREEN AUTOMATION FIRST"
+                                task.isBlank() -> "ENTER A SCREEN TASK IN THE COMMAND BOX BELOW"
+                                JarvisActionAgent.start(context, task, com.jarvis.android.actioncore.Mode.ACT) ->
+                                    "ACTION AGENT RUNNING • HIGH-RISK OPERATIONS BLOCKED"
+                                else -> "AGENT COULD NOT START • CHECK GEMINI KEYS"
+                            }
+                        },
+                        enabled = accessibilityEnabled,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = HudCyan, contentColor = HudBackground)
+                    ) { Text("RUN SAFE SCREEN TASK") }
                 }
 
                 Column(
