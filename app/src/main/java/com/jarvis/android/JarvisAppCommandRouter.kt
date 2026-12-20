@@ -46,7 +46,7 @@ internal object JarvisAppCommandRouter {
             normalized.startsWith("launch ") -> command.substringAfter("launch ").trim()
             normalized.startsWith("start ") -> command.substringAfter("start ").trim()
             else -> ""
-        }
+        }.removeSuffix(" app").trim()
         val multiStepOpen = appName.isNotBlank() &&
             (normalized.contains(" and ") || normalized.contains(" then "))
         if (multiStepOpen && JarvisAccessibilityService.isEnabled(context)) {
@@ -60,6 +60,14 @@ internal object JarvisAppCommandRouter {
                 "ACTION AGENT RUNNING",
                 true
             )
+        }
+        if (multiStepOpen && !JarvisAccessibilityService.isEnabled(context)) {
+            val firstApp = appName.substringBefore(" and ").substringBefore(" then ").trim()
+            val opened = execute(context, "open $firstApp")
+            return if (opened.launched) opened.copy(
+                message = "${opened.message} Enable JARVIS Screen Automation to continue the multi-step task.",
+                status = "APP OPENED • SCREEN AUTOMATION NOT ENABLED"
+            ) else opened
         }
         if (appName.isBlank()) {
             val automationIntent = normalized.startsWith("read screen") ||
