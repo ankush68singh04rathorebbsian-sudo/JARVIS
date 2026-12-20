@@ -189,23 +189,24 @@ private fun JarvisApp() {
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(receiverContext: Context?, intent: Intent?) {
-                when (intent?.action) {
+                val received = intent ?: return
+                when (received.action) {
                     JarvisWakeWordService.ACTION_COMMAND -> {
-                        val command = intent.getStringExtra(JarvisWakeWordService.EXTRA_COMMAND).orEmpty()
+                        val command = received.getStringExtra(JarvisWakeWordService.EXTRA_COMMAND).orEmpty()
                         if (command.isNotBlank()) {
                             prompt = command
-                            val message = intent.getStringExtra(JarvisWakeWordService.EXTRA_MESSAGE)
+                            val message = received.getStringExtra(JarvisWakeWordService.EXTRA_MESSAGE)
                                 ?: "Command received by JARVIS."
-                            val status = intent.getStringExtra(JarvisWakeWordService.EXTRA_STATUS)
+                            val status = received.getStringExtra(JarvisWakeWordService.EXTRA_STATUS)
                                 ?: "COMMAND RECEIVED"
-                            val launched = intent.getBooleanExtra(JarvisWakeWordService.EXTRA_LAUNCHED, false)
+                            val launched = received.getBooleanExtra(JarvisWakeWordService.EXTRA_LAUNCHED, false)
                             answer = message
                             routeStatus = status
                             wakeWordStatus = if (launched) "COMMAND EXECUTED" else "COMMAND RECEIVED"
                         }
                     }
                     JarvisActionDevice.ACTION_AGENT_EVENT -> {
-                        val message = intent.getStringExtra(JarvisActionDevice.EXTRA_AGENT_MESSAGE).orEmpty()
+                        val message = received.getStringExtra(JarvisActionDevice.EXTRA_AGENT_MESSAGE).orEmpty()
                         if (message.isNotBlank()) {
                             answer = message
                             routeStatus = "ACTION ANDROID AGENT"
