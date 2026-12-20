@@ -36,6 +36,10 @@ internal fun interface GeminiTransport {
 internal class GeminiFailoverGateway(
     private val transport: GeminiTransport = GeminiRestTransport
 ) {
+    // 429 cooldown is scoped to a key+model pair: a different model may have a separate quota.
+    private val quotaCooldownUntil = mutableMapOf<String, Long>()
+    private val invalidKeyCooldownUntil = mutableMapOf<String, Long>()
+
     fun ask(
         settings: GeminiProviderSettings,
         prompt: String,
@@ -58,6 +62,10 @@ internal class GeminiFailoverGateway(
 
         for (model in effectiveModels) {
             for (key in effectiveKeys) {
+                val currentTime = System.currentTimeMillis()
+                val cooldownId = "${key.id}:$model"
+                if ((quotaCooldownUntil[cooldownId] ?: 0L) > currentTime) continue
+                if ((invalidKeyCooldownUntil[key.id] ?: 0L) > currentTime) continue
                 attempts++
                 onRoute("Trying $model with ${key.label}")
                 try {
@@ -66,8 +74,14 @@ internal class GeminiFailoverGateway(
                 } catch (error: GeminiHttpException) {
                     failures += "$model / ${key.label}: HTTP ${error.status} — ${error.providerMessage}"
                     when {
-                        GeminiFailureClassifier.isKeyFailure(error.status) -> continue
-                        GeminiFailureClassifier.isQuotaOrRateLimit(error.status) -> continue
+                        GeminiFailureClassifier.isKeyFailure(error.status) -> {
+                            invalidKeyCooldownUntil[key.id] = System.currentTimeMillis() + 3_600_000L
+                            continue
+                        }
+                        GeminiFailureClassifier.isQuotaOrRateLimit(error.status) -> {
+                            quotaCooldownUntil[cooldownId] = System.currentTimeMillis() + settings.cooldownSeconds * 1_000L
+                            continue
+                        }
                         GeminiFailureClassifier.isModelUnavailable(error.status, error.providerMessage) -> break
                         error.status in 500..599 -> break
                         else -> throw error
@@ -79,8 +93,11 @@ internal class GeminiFailoverGateway(
             }
             if (!settings.modelFailoverEnabled) break
         }
+        if (attempts == 0) {
+            throw IllegalStateException("All configured keys are currently cooling down. Wait for the configured cooldown or review key status.")
+        }
         throw IllegalStateException(
-            "All configured key/model routes failed after $attempts attempt(s). " +
+            "All configured key/model routes failed after $attempts attempt(s). "
                 failures.takeLast(4).joinToString(" | ") +
                 " Check key validity, model access, project quota, network and cooldown settings."
         )
