@@ -77,6 +77,8 @@ class MainActivity : BridgeActivity() {
         webRuntime?.alpha = 0.01f
 
         val nativeHud = ComposeView(this).apply {
+            isClickable = true
+            isFocusable = true
             setContent { JarvisApp() }
         }
         host.addView(
