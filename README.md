@@ -3,7 +3,7 @@
 JARVIS is an Android-first personal assistant inspired by the observe → plan → safety-check → act architecture of [Freefall](https://github.com/walidboulanouar/freefall). It is an independent Kotlin/Android implementation, not an official Freefall port.
 
 **Target:** Samsung Galaxy M17 5G first; Android 8.0+ baseline.  
-**Current release line:** 0.5.0. The working vertical slice is the native HUD shell, encrypted multi-key configuration, Gemini text requests, configurable key/model failover, Android speech-to-text input (with microphone permission), and Android text-to-speech output. Screen capture and cross-app execution are not included in this release.
+**Current release line:** 0.6.0. The working vertical slice includes the native HUD shell, encrypted multi-key configuration, Gemini text requests, configurable key/model failover, push-to-talk, opt-in wake-word listening, allowlisted app launches and Android text-to-speech. Screen capture and arbitrary cross-app UI automation are not included in this release.
 
 ## What works now
 
@@ -54,7 +54,7 @@ Default model IDs are editable and may vary by API access, account, region, and 
 
 ## Android permissions and safety boundaries
 
-Future cross-app automation requires explicit Android Accessibility enablement; screen reading/capture requires MediaProjection consent; overlays require the overlay permission; voice input requires microphone permission. JARVIS will not silently grant or bypass these system controls. Sending messages, deleting data, purchases, payments, credential entry, and other sensitive actions must require clear confirmation.
+Wake-word listening requires microphone permission and runs only after the user explicitly enables it; Android shows a persistent foreground-service notification. It uses the device's configured Android speech-recognition provider, so it is not guaranteed offline and may increase battery use. Voice app launching is allowlisted. Android can block launching another app while JARVIS is backgrounded; reopen JARVIS and repeat the command if needed. Screen reading/capture requires MediaProjection consent; overlays require the overlay permission. JARVIS will not silently grant or bypass these system controls. Sending messages, deleting data, purchases, payments, credential entry, and other sensitive actions must require clear confirmation.
 
 ## Architecture and project notes
 
