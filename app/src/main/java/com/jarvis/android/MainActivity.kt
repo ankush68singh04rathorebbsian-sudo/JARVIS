@@ -89,7 +89,7 @@ private fun JarvisApp() {
     var ttsReady by remember { mutableStateOf(false) }
     var accessibilityEnabled by remember { mutableStateOf(JarvisAccessibilityService.isEnabled(context)) }
     var deviceControlStatus by remember { mutableStateOf("ACCESSIBILITY CONTROLS DISABLED") }
-    var wakeWordEnabled by remember { mutableStateOf(false) }
+    var wakeWordEnabled by remember { mutableStateOf(JarvisWakeWordService.isRunning) }
     var wakeWordStatus by remember { mutableStateOf("WAKE WORD STANDBY") }
 
     DisposableEffect(context) {
