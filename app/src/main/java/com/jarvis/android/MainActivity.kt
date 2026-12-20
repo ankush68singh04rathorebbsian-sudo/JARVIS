@@ -1,8 +1,17 @@
 package com.jarvis.android
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -19,10 +28,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,9 +46,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -58,10 +72,106 @@ private fun JarvisApp() {
     val gateway = remember { GeminiFailoverGateway() }
     var settings by remember { mutableStateOf(ProviderConfigStore.load(context)) }
     var prompt by remember { mutableStateOf("") }
-    var answer by remember { mutableStateOf("Systems online. Configure your Gemini keys and model priorities to enable cloud intelligence.") }
+    var answer by remember { mutableStateOf("Systems online. Configure Gemini keys to enable cloud intelligence.") }
     var routeStatus by remember { mutableStateOf("LOCAL SHELL READY") }
     var busy by remember { mutableStateOf(false) }
+    var listening by remember { mutableStateOf(false) }
+    var voiceStatus by remember { mutableStateOf("VOICE STANDBY") }
     var showSettings by remember { mutableStateOf(false) }
+    var recognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
+    var speechOutput by remember { mutableStateOf<TextToSpeech?>(null) }
+    var ttsReady by remember { mutableStateOf(false) }
+
+    DisposableEffect(context) {
+        if (SpeechRecognizer.isRecognitionAvailable(context)) {
+            val speech = SpeechRecognizer.createSpeechRecognizer(context)
+            speech.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) { listening = true; voiceStatus = "LISTENING" }
+                override fun onBeginningOfSpeech() { voiceStatus = "HEARING INPUT" }
+                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onBufferReceived(buffer: ByteArray?) = Unit
+                override fun onEndOfSpeech() { listening = false; voiceStatus = "PROCESSING SPEECH" }
+                override fun onError(error: Int) {
+                    listening = false
+                    voiceStatus = when (error) {
+                        SpeechRecognizer.ERROR_NO_MATCH -> "NO SPEECH MATCH — TRY AGAIN"
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "NO SPEECH DETECTED"
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "MICROPHONE PERMISSION REQUIRED"
+                        else -> "VOICE INPUT ERROR ($error)"
+                    }
+                }
+                override fun onResults(results: Bundle?) {
+                    listening = false
+                    val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                    if (!spoken.isNullOrBlank()) {
+                        prompt = spoken
+                        voiceStatus = "VOICE INPUT CAPTURED"
+                    } else voiceStatus = "NO SPEECH RESULT"
+                }
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                    if (!partial.isNullOrBlank()) prompt = partial
+                }
+                override fun onEvent(eventType: Int, params: Bundle?) = Unit
+            })
+            recognizer = speech
+        } else {
+            voiceStatus = "NO SPEECH RECOGNITION SERVICE"
+        }
+
+        val tts = TextToSpeech(context) { status ->
+            ttsReady = status == TextToSpeech.SUCCESS
+            if (status != TextToSpeech.SUCCESS) voiceStatus = "TEXT-TO-SPEECH UNAVAILABLE"
+        }
+        speechOutput = tts
+
+        onDispose {
+            recognizer?.destroy()
+            recognizer = null
+            speechOutput?.stop()
+            speechOutput?.shutdown()
+            speechOutput = null
+        }
+    }
+
+    val micPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to JARVIS")
+            }
+            runCatching { recognizer?.startListening(intent) }
+                .onFailure { voiceStatus = "COULD NOT START SPEECH RECOGNITION" }
+        } else voiceStatus = "MICROPHONE PERMISSION DENIED"
+    }
+
+    fun startListening() {
+        if (listening) {
+            recognizer?.stopListening()
+            listening = false
+            return
+        }
+        if (recognizer == null) {
+            voiceStatus = "SPEECH RECOGNITION NOT AVAILABLE ON THIS DEVICE"
+            return
+        }
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to JARVIS")
+            }
+            runCatching { recognizer?.startListening(intent) }
+                .onFailure { voiceStatus = "COULD NOT START SPEECH RECOGNITION" }
+        } else {
+            micPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
     MaterialTheme(colorScheme = darkColorScheme(
         primary = HudCyan,
@@ -81,7 +191,7 @@ private fun JarvisApp() {
                         Text("J.A.R.V.I.S.", color = HudCyan, fontSize = 27.sp, fontWeight = FontWeight.Bold)
                         Text("ANDROID INTELLIGENCE SYSTEM", color = HudMuted, fontSize = 10.sp, letterSpacing = 2.sp)
                     }
-                    Text("● READY", color = Color(0xFF68E6A5), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("● ONLINE", color = Color(0xFF68E6A5), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
 
                 Column(
@@ -89,10 +199,10 @@ private fun JarvisApp() {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text("CORE STATUS", color = HudCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Text("${settings.keys.count { it.enabled }} ENABLED KEY(S)  /  ${settings.keys.size} STORED", color = HudText, fontSize = 13.sp)
+                    Text("${settings.keys.count { it.enabled }} ENABLED KEY(S) / ${settings.keys.size} STORED", color = HudText, fontSize = 13.sp)
                     Text("Preferred model: ${settings.selectedModel}", color = HudText, fontSize = 12.sp)
-                    Text("Key failover: ${if (settings.keyFailoverEnabled) "ON" else "OFF"}  •  Model failover: ${if (settings.modelFailoverEnabled) "ON" else "OFF"}", color = HudMuted, fontSize = 11.sp)
-                    Text("Build 0.2.0  •  Android-native provider gateway", color = HudMuted, fontSize = 11.sp)
+                    Text("Key failover: ${if (settings.keyFailoverEnabled) "ON" else "OFF"} • Model failover: ${if (settings.modelFailoverEnabled) "ON" else "OFF"}", color = HudMuted, fontSize = 11.sp)
+                    Text("Build 0.3.0 • Android-native voice + Gemini gateway", color = HudMuted, fontSize = 11.sp)
                     Button(
                         onClick = { showSettings = true },
                         modifier = Modifier.fillMaxWidth(),
@@ -105,14 +215,37 @@ private fun JarvisApp() {
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text("COMMAND INTERFACE", color = HudCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    androidx.compose.material3.OutlinedTextField(
+                    OutlinedTextField(
                         value = prompt,
                         onValueChange = { prompt = it },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text("Ask JARVIS") },
-                        placeholder = { Text("Ask a question or describe a task…") },
+                        placeholder = { Text("Speak or type a question…") },
                         minLines = 2
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = { startListening() },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (listening) Color(0xFFFF7043) else HudPanel,
+                                contentColor = HudCyan
+                            )
+                        ) { Text(if (listening) "STOP LISTENING" else "🎙 TALK TO JARVIS") }
+                        Button(
+                            onClick = {
+                                val spoken = answer
+                                if (ttsReady && spoken.isNotBlank()) {
+                                    speechOutput?.speak(spoken, TextToSpeech.QUEUE_FLUSH, null, "jarvis-answer")
+                                    voiceStatus = "SPEAKING RESPONSE"
+                                } else voiceStatus = "SPEECH OUTPUT NOT READY"
+                            },
+                            enabled = ttsReady && answer.isNotBlank(),
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = HudCyan, contentColor = HudBackground)
+                        ) { Text("🔊 SPEAK") }
+                    }
+                    Text(voiceStatus, color = HudMuted, fontSize = 10.sp)
                     Button(
                         onClick = {
                             val request = prompt.trim()
@@ -128,7 +261,7 @@ private fun JarvisApp() {
                                             }
                                         }
                                         answer = result.text
-                                        routeStatus = "SUCCESS  •  ${result.model}  •  ${result.keyLabel}  •  ${result.attempts} attempt(s)"
+                                        routeStatus = "SUCCESS • ${result.model} • ${result.keyLabel} • ${result.attempts} attempt(s)"
                                     } catch (error: Exception) {
                                         answer = error.message ?: "Request failed."
                                         routeStatus = "REQUEST FAILED"
@@ -154,14 +287,8 @@ private fun JarvisApp() {
                 }
 
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    "API keys are encrypted locally with Android Keystore. Prompts are sent to Google only when submitted.",
-                    color = HudMuted, fontSize = 10.sp
-                )
-                Text(
-                    "This milestone implements text requests and provider failover. Screen automation, wake-word listening and voice interaction are separate future milestones requiring Android permissions.",
-                    color = HudMuted, fontSize = 10.sp
-                )
+                Text("API keys are encrypted locally with Android Keystore. Prompts are sent to Google only when submitted.", color = HudMuted, fontSize = 10.sp)
+                Text("Voice input uses Android speech recognition after microphone permission is granted. Speech output uses Android TextToSpeech. Screen observation and controlled cross-app actions are not included in this release.", color = HudMuted, fontSize = 10.sp)
             }
         }
     }
