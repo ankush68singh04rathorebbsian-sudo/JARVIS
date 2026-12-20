@@ -1,30 +1,46 @@
 # JARVIS Android Architecture
 
-## Direction
+## Product direction
 
-JARVIS is an Android-native reimplementation inspired by Freefall's separation of observation, planning, safety checks and execution. The desktop source is not treated as a drop-in runtime: Android APIs, lifecycle rules and permission boundaries are different.
+JARVIS adapts the Freefall agent loop to Android: observe the user's explicitly shared context, plan a task, validate the plan against a policy gate, execute only permitted Android actions, and report the result. Freefall's macOS/desktop runtime is not a drop-in Android dependency.
 
-## Current foundation (0.1.0)
+## Current implementation
 
-- **Presentation:** Jetpack Compose HUD-style shell.
-- **Provider:** small HTTPS client for Gemini generateContent.
-- **Secrets:** API key encrypted with AES-GCM; encryption key held by Android Keystore.
-- **Offline behavior:** UI shell and local status remain available without a network connection. Cloud answers require connectivity.
-- **Execution:** no cross-app action executor is enabled in this milestone.
+- **Presentation:** Jetpack Compose HUD shell.
+- **Provider configuration:** editable Gemini API-key slots and ordered model list.
+- **Secret storage:** AES-GCM encrypted settings; non-exportable AES key held by Android Keystore.
+- **Provider gateway:** transport abstraction, typed HTTP failures, API-key rotation, model fallback, configurable cooldown.
+- **Offline:** app shell and settings remain local; remote Gemini generation requires connectivity.
+- **Build:** GitHub Actions runs unit tests and assembles a debug APK.
 
-## Planned boundaries
+## Provider routing
 
-1. **Input / observation:** explicit user prompt, later opt-in microphone and MediaProjection capture.
-2. **Planner:** provider-independent request/response contract; model output is treated as untrusted data.
-3. **Policy gate:** validate every proposed action against an allowlist; require confirmation for sensitive or irreversible actions.
-4. **Android adapters:** AccessibilityService for user-enabled UI interaction; Android intents for supported system actions.
-5. **State and recovery:** bounded task state, cancellation, timeouts, audit events without secrets, and safe failure behavior.
-6. **HUD:** lifecycle-aware overlay only after the user grants Android's overlay permission.
+1. Load encrypted settings.
+2. Select preferred model, followed by enabled fallback models in user-defined order.
+3. For each model, try enabled keys in insertion order.
+4. On 401/403, temporarily suppress that key and try another.
+5. On 429, cool down that key for that model and try another key.
+6. On model-specific 400/404 or 503, advance to the next model.
+7. Do not rotate credentials for ordinary malformed-prompt errors or generic network failures.
+8. Return the successful model/key label and attempt count; never expose the secret.
 
-## Non-negotiable constraints
+Cooldown is currently in-memory for the lifetime of the gateway instance. A process restart resets timers. Keys sharing a Google project can share quotas; key rotation is not an entitlement or quota bypass.
 
-- No hidden permission grants or permission bypasses.
-- No API keys in Git, logs, crash reports, or analytics.
-- No autonomous sending, deleting, purchasing, payments, credential entry, or other sensitive action without clear user confirmation.
-- Offline mode must remain useful and must not pretend cloud functions work offline.
-- Provider quotas and rate limits must be respected; key rotation is not a quota-bypass feature.
+## Planned agent layers
+
+- **Observation:** explicit prompt first; later opt-in push-to-talk, SpeechRecognizer, and MediaProjection.
+- **Planner:** provider-independent request/result contract; model output is untrusted input.
+- **Policy gate:** allowlisted actions, parameter validation, cancellation, and confirmation for irreversible/sensitive actions.
+- **Android adapters:** intents for supported app/system actions; user-enabled AccessibilityService for visible UI interaction.
+- **HUD:** lifecycle-aware foreground/overlay surfaces only after the relevant system permissions.
+- **Recovery:** bounded retries, timeouts, task state, event log without secrets, and graceful offline behavior.
+
+## Security invariants
+
+- Never silently grant Android permissions or bypass OS restrictions.
+- Never store provider secrets in Git, logs, analytics, or crash reports.
+- Do not execute model-generated arbitrary shell/code.
+- Treat screen contents and model responses as untrusted.
+- Require confirmation before sending, deleting, purchasing, paying, changing security settings, or entering credentials.
+- Provide a visible stop/cancel path for any future automation.
+- Do not claim a feature is available until its Android implementation and tests exist.
