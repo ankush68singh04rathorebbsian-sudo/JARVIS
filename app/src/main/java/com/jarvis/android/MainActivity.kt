@@ -141,8 +141,15 @@ private fun JarvisApp() {
                     listening = false
                     val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
                     if (!spoken.isNullOrBlank()) {
-                        prompt = spoken
-                        voiceStatus = "VOICE INPUT CAPTURED"
+                        val commandResult = JarvisAppCommandRouter.execute(context, spoken)
+                        if (commandResult.status != "VOICE COMMAND NOT RECOGNIZED") {
+                            answer = commandResult.message
+                            routeStatus = commandResult.status
+                            voiceStatus = if (commandResult.launched) "VOICE COMMAND EXECUTED" else "VOICE COMMAND ROUTED"
+                        } else {
+                            prompt = spoken
+                            voiceStatus = "VOICE INPUT CAPTURED"
+                        }
                     } else voiceStatus = "NO SPEECH RESULT"
                 }
                 override fun onPartialResults(partialResults: Bundle?) {
