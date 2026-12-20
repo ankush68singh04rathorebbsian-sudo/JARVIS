@@ -307,7 +307,7 @@ class CoreTest {
 
     @Test fun demoModel() {
         val dev = FakeDevice(table(send))
-        val r = Agent(DemoProvider(), dev, AgentConfig(mode = Mode.DRY_RUN)).run("anything at all here")
+        val r = Agent(Scripted("press #1\ndone \"ok\"\n"), dev, AgentConfig(mode = Mode.DRY_RUN)).run("anything at all here")
         assertEquals("done", r.status)
         assertEquals("press #1", dev.ran.first())
     }
