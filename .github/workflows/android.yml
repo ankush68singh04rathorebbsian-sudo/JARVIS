@@ -16,6 +16,11 @@ permissions:
 jobs:
   debug-apk:
     runs-on: ubuntu-latest
+    env:
+      JARVIS_KEYSTORE_BASE64: ${{ secrets.JARVIS_KEYSTORE_BASE64 }}
+      JARVIS_KEYSTORE_PASSWORD: ${{ secrets.JARVIS_KEYSTORE_PASSWORD }}
+      JARVIS_KEY_ALIAS: ${{ secrets.JARVIS_KEY_ALIAS }}
+      JARVIS_KEY_PASSWORD: ${{ secrets.JARVIS_KEY_PASSWORD }}
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -27,15 +32,13 @@ jobs:
           java-version: "17"
 
       - name: Prepare stable JARVIS signing key
-        if: ${{ secrets.JARVIS_KEYSTORE_BASE64 != '' }}
-        env:
-          JARVIS_KEYSTORE_BASE64: ${{ secrets.JARVIS_KEYSTORE_BASE64 }}
+        if: ${{ env.JARVIS_KEYSTORE_BASE64 != '' }}
         run: |
           printf '%s' "$JARVIS_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/jarvis-signing.jks"
           chmod 600 "$RUNNER_TEMP/jarvis-signing.jks"
 
       - name: Warn when stable signing is not configured
-        if: ${{ secrets.JARVIS_KEYSTORE_BASE64 == '' }}
+        if: ${{ env.JARVIS_KEYSTORE_BASE64 == '' }}
         run: |
           echo "::warning::No stable JARVIS signing key is configured. This APK uses the runner debug key and is not guaranteed to update an APK signed by a previous runner."
 
@@ -50,9 +53,6 @@ jobs:
       - name: Assemble debug APK
         env:
           JARVIS_KEYSTORE_FILE: ${{ runner.temp }}/jarvis-signing.jks
-          JARVIS_KEYSTORE_PASSWORD: ${{ secrets.JARVIS_KEYSTORE_PASSWORD }}
-          JARVIS_KEY_ALIAS: ${{ secrets.JARVIS_KEY_ALIAS }}
-          JARVIS_KEY_PASSWORD: ${{ secrets.JARVIS_KEY_PASSWORD }}
         run: gradle :app:assembleDebug
 
       - name: Upload debug APK
