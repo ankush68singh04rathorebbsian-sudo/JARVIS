@@ -1,44 +1,68 @@
-# JARVIS — Android
+# JARVIS — Android voice and screen assistant
 
-An Android-first personal assistant inspired by the voice-and-screen agent architecture of [Freefall](https://github.com/walidboulanouar/freefall). This repository is an independent native Android implementation; it is not an official Freefall port.
+JARVIS is an Android-first personal assistant inspired by the observe → plan → safety-check → act architecture of [Freefall](https://github.com/walidboulanouar/freefall). It is an independent Kotlin/Android implementation, not an official Freefall port.
 
-> **Current status:** Foundation milestone (0.1.0). The project currently provides a native Compose shell, encrypted local API-key storage, a Gemini text-assistant connection, and an offline fallback. Cross-app automation, continuous wake-word listening, screen understanding, and advanced HUD behavior are not implemented yet.
+**Target:** Samsung Galaxy M17 5G first; Android 8.0+ baseline.  
+**Current release line:** 0.2.0 foundation. The working vertical slice is the native HUD shell, encrypted multi-key configuration, Gemini text requests, and configurable key/model failover. Voice, screen capture, and cross-app execution are staged separately and are not claimed as implemented yet.
 
-## Target
+## What works now
 
-- Android phones, with Samsung Galaxy M17 5G as the first target device.
-- Kotlin + Jetpack Compose; no desktop runtime or Python backend required.
-- Internet is only needed for Gemini requests. The shell and offline fallback work without it.
-- No API keys are committed to this repository. Add your own key inside the app; it is encrypted using an Android Keystore AES-GCM key.
+- Native Kotlin + Jetpack Compose app.
+- Add and remove multiple Gemini API keys (up to 12 slots); enable or disable each slot.
+- Keys and provider settings encrypted at rest with AES-GCM and Android Keystore.
+- Configurable preferred Gemini model and ordered model fallback list.
+- Independent switches for API-key failover and model failover.
+- Configurable per-key/per-model cooldown after HTTP 429.
+- Automatic key rotation on authentication and quota/rate-limit errors.
+- Model fallback on model-not-found, unsupported-model, and provider-unavailable responses.
+- Route status shown in the app (model, key label, and attempt count); secrets are never displayed in full.
+- Offline app shell; Gemini requests correctly require internet.
+
+## Failover behavior
+
+For each request JARVIS tries the preferred model first, then the configured model priority list. Within a model, it tries enabled keys in order. HTTP 401/403 temporarily marks a key unavailable; HTTP 429 cools down that key for that model and moves to the next key. If the model itself is unavailable (for example, a model-specific 404 or service 503), JARVIS moves to the next configured model.
+
+The cooldown is scoped to a key+model pair so a key can still be tried against a different model if the provider's quota is model-specific. Cooldown state is held in the running app process; restarting the app clears the in-memory cooldown timer.
+
+**Important:** Multiple keys from the same Google Cloud project may share quota. Switching keys does not guarantee more capacity and is not a quota bypass. JARVIS respects provider responses and reports when every configured route fails.
 
 ## Build
 
-Open this repository in Android Studio and run the `app` configuration, or use a machine with JDK 17 and Gradle 8.9:
+Requirements: JDK 17, Android SDK 35, Gradle 8.9.
 
 ```bash
-gradle :app:assembleDebug
+gradle :app:testDebugUnitTest :app:assembleDebug
 ```
 
-The APK is created at `app/build/outputs/apk/debug/app-debug.apk`.
+APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 
-GitHub Actions builds a debug APK on pushes and pull requests. Download it from the workflow run's Artifacts section.
+GitHub Actions runs unit tests and builds a debug APK on pushes, pull requests, and manual dispatch. Download `jarvis-debug-apk` from the workflow run's Artifacts section.
 
-## First run
+## Configure
 
 1. Install and open JARVIS.
-2. Tap **Configure Gemini** and enter your own Google AI Studio API key.
-3. Ask a question. Without a key or network, JARVIS uses a clearly labelled offline fallback.
+2. Open **Provider & Failover Settings**.
+3. Add your Gemini API keys one by one. Give each a label and toggle it on/off as needed.
+4. Enter model IDs one per line, in priority order. Set the preferred model to one of those IDs.
+5. Toggle key failover and model failover independently. Set the 429 cooldown (10 seconds to 24 hours).
+6. Save, then submit a prompt.
 
-**Keep API keys private.** Never paste a key into source code, an issue, a commit, or a public chat. Gemini usage is subject to Google's account, model, and quota limits.
+Default model IDs are editable and may vary by API access, account, region, and retirement schedule. Confirm current availability in Google's official [Gemini model documentation](https://ai.google.dev/gemini-api/docs/models).
 
-## Android permissions and safety
+**Never commit API keys.** Add them only inside the app. Do not send them in issues, screenshots, commits, or chat messages.
 
-Future screen automation will require the user to explicitly enable Android Accessibility and/or MediaProjection permissions. Android does not allow this app to silently grant those permissions or control other apps without the relevant system consent. Sensitive actions must remain confirmation-gated.
+## Android permissions and safety boundaries
 
-## Upstream inspiration and license
+Future cross-app automation requires explicit Android Accessibility enablement; screen reading/capture requires MediaProjection consent; overlays require the overlay permission; voice input requires microphone permission. JARVIS will not silently grant or bypass these system controls. Sending messages, deleting data, purchases, payments, credential entry, and other sensitive actions must require clear confirmation.
 
-Freefall is MIT-licensed. Its architecture and safety-oriented interaction concepts are used as a reference; this repository is being rebuilt for Android in Kotlin rather than copying its macOS app or desktop-specific implementation. The upstream MIT notice is retained in [LICENSE](LICENSE).
+## Architecture and project notes
 
-## Roadmap
+- [ARCHITECTURE.md](ARCHITECTURE.md)
+- [ROADMAP.md](ROADMAP.md)
+- [docs/FAILOVER_DESIGN.md](docs/FAILOVER_DESIGN.md)
+- [docs/FREEFALL_ANDROID_MAPPING.md](docs/FREEFALL_ANDROID_MAPPING.md)
+- [SECURITY.md](SECURITY.md)
 
-See [ROADMAP.md](ROADMAP.md) and [ARCHITECTURE.md](ARCHITECTURE.md).
+## License
+
+MIT. The upstream Freefall MIT notice is retained. JARVIS's Android implementation is maintained independently.
