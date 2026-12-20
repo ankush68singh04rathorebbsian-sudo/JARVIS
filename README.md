@@ -3,7 +3,7 @@
 JARVIS is an Android-first personal assistant inspired by the observe → plan → safety-check → act architecture of [Freefall](https://github.com/walidboulanouar/freefall). It is an independent Kotlin/Android implementation, not an official Freefall port.
 
 **Target:** Samsung Galaxy M17 5G first; Android 8.0+ baseline.  
-**Current release line:** 0.2.0 foundation. The working vertical slice is the native HUD shell, encrypted multi-key configuration, Gemini text requests, and configurable key/model failover. Voice, screen capture, and cross-app execution are staged separately and are not claimed as implemented yet.
+**Current release line:** 0.3.0. The working vertical slice is the native HUD shell, encrypted multi-key configuration, Gemini text requests, configurable key/model failover, Android speech-to-text input (with microphone permission), and Android text-to-speech output. Screen capture and cross-app execution are not included in this release.
 
 ## What works now
 
@@ -16,7 +16,7 @@ JARVIS is an Android-first personal assistant inspired by the observe → plan �
 - Automatic key rotation on authentication and quota/rate-limit errors.
 - Model fallback on model-not-found, unsupported-model, and provider-unavailable responses.
 - Route status shown in the app (model, key label, and attempt count); secrets are never displayed in full.
-- Offline app shell; Gemini requests correctly require internet.
+- Push-to-talk speech input through the Android speech recognition service (requires microphone permission and an available recognition service).\n- Explicit tap-to-speak response output through Android TextToSpeech.\n- Offline app shell; Gemini requests correctly require internet.
 
 ## Failover behavior
 
