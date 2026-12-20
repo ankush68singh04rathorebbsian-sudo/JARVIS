@@ -2,7 +2,7 @@
 
 Status reflects code in this repository, not aspirational UI labels.
 
-## Foundation — 0.4.0
+## Foundation — 0.5.0
 - [x] Native Kotlin / Compose project.
 - [x] HUD-style command and output screen.
 - [x] Encrypted provider configuration with Android Keystore.
@@ -15,7 +15,7 @@ Status reflects code in this repository, not aspirational UI labels.
 
 ## Agent capabilities — planned
 - [ ] Provider/model catalog refresh from official API and compatibility check.
-- [ ] Conversation history with local-only storage and delete controls.
+- [x] Encrypted local conversation history with in-app delete control.
 - [x] Push-to-talk voice input with explicit microphone permission.
 - [x] Text-to-speech output (system voice).
 - [ ] Screen capture through MediaProjection consent.
