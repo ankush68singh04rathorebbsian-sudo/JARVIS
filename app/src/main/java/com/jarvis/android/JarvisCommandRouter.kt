@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import android.accessibilityservice.AccessibilityService
-import android.net.Uri
 import android.provider.MediaStore
 
 /** Small, explicit allowlist of voice actions. Unknown commands never execute. */
@@ -44,11 +43,11 @@ object JarvisCommandRouter {
                 return "Opening Android Settings."
             }
             command in setOf("open wifi settings", "wifi settings") -> {
-                context.startActivity(Intent(Settings.Panel.ACTION_WIFI).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 return "Opening Wi-Fi controls. Android requires you to make the change."
             }
             command in setOf("open bluetooth settings", "bluetooth settings") -> {
-                context.startActivity(Intent(Settings.Panel.ACTION_BLUETOOTH).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 return "Opening Bluetooth controls. Android requires you to make the change."
             }
         }
