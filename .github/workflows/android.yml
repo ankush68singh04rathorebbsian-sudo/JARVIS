@@ -16,25 +16,49 @@ permissions:
 jobs:
   debug-apk:
     runs-on: ubuntu-latest
+    env:
+      JARVIS_KEYSTORE_BASE64: ${{ secrets.JARVIS_KEYSTORE_BASE64 }}
+      JARVIS_KEYSTORE_PASSWORD: ${{ secrets.JARVIS_KEYSTORE_PASSWORD }}
+      JARVIS_KEY_ALIAS: ${{ secrets.JARVIS_KEY_ALIAS }}
+      JARVIS_KEY_PASSWORD: ${{ secrets.JARVIS_KEY_PASSWORD }}
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
+
+      - name: Prepare stable JARVIS signing key
+        if: ${{ env.JARVIS_KEYSTORE_BASE64 != '' }}
+        run: |
+          printf '%s' "$JARVIS_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/jarvis-signing.jks"
+          chmod 600 "$RUNNER_TEMP/jarvis-signing.jks"
+
+      - name: Warn when stable signing is not configured
+        if: ${{ env.JARVIS_KEYSTORE_BASE64 == '' }}
+        run: |
+          echo "::warning::No stable JARVIS signing key is configured. This APK uses the runner debug key and is not guaranteed to update an APK signed by a previous runner."
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+
       - name: Run unit tests
         run: gradle :app:testDebugUnitTest
+
       - name: Assemble debug APK
+        env:
+          JARVIS_KEYSTORE_FILE: ${{ runner.temp }}/jarvis-signing.jks
         run: gradle :app:assembleDebug
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
           name: jarvis-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 30

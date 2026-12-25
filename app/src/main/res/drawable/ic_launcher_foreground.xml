@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer orbital reticle ring -->
+    <path
+        android:pathData="M54,20 A34,34 0 0,1 88,54"
+        android:strokeWidth="3.2"
+        android:strokeColor="#32E6FF"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M88,54 A34,34 0 0,1 54,88"
+        android:strokeWidth="1.6"
+        android:strokeColor="#32E6FF"
+        android:strokeAlpha="0.45"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M54,88 A34,34 0 0,1 20,54"
+        android:strokeWidth="3.2"
+        android:strokeColor="#34F5A6"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M20,54 A34,34 0 0,1 54,20"
+        android:strokeWidth="1.6"
+        android:strokeColor="#32E6FF"
+        android:strokeAlpha="0.45"
+        android:strokeLineCap="round" />
+    <!-- Inner segmented arc ring -->
+    <path
+        android:pathData="M54,31 A23,23 0 1,0 54,77 A23,23 0 1,0 54,31z"
+        android:strokeWidth="2.4"
+        android:strokeColor="#32E6FF"
+        android:strokeAlpha="0.85" />
+    <!-- Reticle ticks -->
+    <path
+        android:pathData="M54,15 L54,23 M54,85 L54,93 M15,54 L23,54 M85,54 L93,54"
+        android:strokeWidth="2.5"
+        android:strokeColor="#32E6FF"
+        android:strokeLineCap="round" />
+    <!-- Glowing arc core -->
+    <path
+        android:fillColor="#114C66"
+        android:pathData="M54,40 A14,14 0 1,0 54,68 A14,14 0 1,0 54,40z" />
+    <path
+        android:fillColor="#32E6FF"
+        android:pathData="M54,45 A9,9 0 1,0 54,63 A9,9 0 1,0 54,45z" />
+    <path
+        android:fillColor="#E8FBFF"
+        android:pathData="M54,49.5 A4.5,4.5 0 1,0 54,58.5 A4.5,4.5 0 1,0 54,49.5z" />
+</vector>

@@ -13,5 +13,10 @@ window.JarvisEngine = {
     }
     const raw = localStorage.getItem("jarvis_" + key);
     return raw ? JSON.parse(raw) : fallback;
+  },
+  async initialize() {
+    const platform = window.Capacitor?.getPlatform?.() || "web";
+    await this.save("capacitor-runtime", { ready: true, platform, initializedAt: new Date().toISOString() });
+    return { ready: true, platform };
   }
 };

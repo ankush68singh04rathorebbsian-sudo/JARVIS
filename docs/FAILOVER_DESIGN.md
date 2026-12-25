@@ -19,7 +19,7 @@ The preferred model is attempted first. Remaining models follow the configured l
 | 401 / 403 | Mark key temporarily unavailable and try next enabled key |
 | 429 | Cool down that key for this model and try next key |
 | Model-specific 400 / 404 | Try next configured model |
-| 503 | Try next configured model |
+| 500–599 | Try next configured model |
 | Other 4xx | Stop; do not mask malformed requests as failover |
 | Network IOException | Stop and report connectivity issue; do not burn through keys |
 

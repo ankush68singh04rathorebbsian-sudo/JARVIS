@@ -1,17 +1,18 @@
-# Freefall → Android mapping
+# Action Android → JARVIS integration mapping
 
-Upstream reference: [walidboulanouar/freefall](https://github.com/walidboulanouar/freefall), MIT licensed.
+Upstream reference: [Manishkumarsingh41/action-android](https://github.com/Manishkumarsingh41/action-android), MIT licensed. Attribution and the upstream MIT license are retained in THIRD_PARTY_NOTICES.md and licenses/ACTION-ANDROID-MIT.txt.
 
-Freefall is a desktop voice-and-screen agent. Its central product idea is the agent loop and the separation between provider, observation, planning, safety, and execution. Its desktop/macOS implementation cannot be directly installed on Android.
-
-| Freefall concept | JARVIS Android direction | Repository status |
+| Action Android concept | JARVIS adaptation | Status |
 |---|---|---|
-| Multi-provider/model brain | Gemini gateway with editable key/model priority and failover | Implemented for text requests |
-| Voice input | Android push-to-talk / SpeechRecognizer | Planned |
-| Live screen context | MediaProjection with consent | Planned |
-| Computer-use actions | Android intents + user-enabled AccessibilityService | Planned |
-| Safety gate | Allowlist, validation, confirmation and stop control | Architecture specified; implementation pending |
-| Task and event loop | Foreground task service, cancellation, recovery | Planned |
-| Local/offline mode | Local shell and explicit offline status | Basic shell implemented |
+| Agent loop | actioncore/Agent.kt with JARVIS Device/Provider adapters | Integrated |
+| Command grammar and streaming parser | actioncore/Commands.kt | Integrated |
+| Risk scoring and safety gate | actioncore/Safety.kt | Integrated; high-risk confirmation fails closed |
+| Instant commands | actioncore/Instant.kt | Integrated |
+| Screen reader / element table | actioncore/ScreenReader.kt and Model.kt | Integrated using Android AccessibilityService |
+| Model provider | Existing encrypted Gemini multi-key gateway | Adapted; text-only context |
+| Android action executor | JarvisActionDevice.kt | Supported tap/long/swipe/scroll/type/open subset |
+| Screenshot capture / image-based vision | Not yet implemented in JARVIS adapter | Pending |
+| Confirmation overlay / task overlay | HUD status + fail-closed confirmation behavior | Partial |
+| Stop control | HUD stop button and “stop automation” voice command | Integrated |
 
-JARVIS does not copy the upstream macOS app, Swift UI, or platform-specific executor. It is a native Android implementation inspired by the upstream architecture and retains the upstream MIT license notice.
+The JARVIS adapter intentionally does not copy Action Android's separate provider settings, API-key store, overlay framework or service lifecycle. Existing JARVIS API keys and app identity remain authoritative.
