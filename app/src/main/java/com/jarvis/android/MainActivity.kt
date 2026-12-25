@@ -279,14 +279,20 @@ private fun JarvisApp() {
     fun submitQuery(rawText: String = prompt, skipRouter: Boolean = false) {
         val request = rawText.trim()
         if (request.isEmpty() || busy) return
+        // Barge-in: stop any previous spoken reply before starting a new one.
+        speechOutput?.stop()
         if (!skipRouter) {
             val commandResult = JarvisAppCommandRouter.execute(context, request)
             if (commandResult.recognized) {
+                prompt = ""
                 answer = commandResult.message
                 routeStatus = commandResult.status
                 voiceStatus = if (commandResult.launched) "COMMAND EXECUTED" else "COMMAND ROUTED"
                 if (settings.autoSpeakResponses && ttsReady) {
-                    speechOutput?.speak(commandResult.message, TextToSpeech.QUEUE_FLUSH, null, "jarvis-cmd")
+                    val clean = cleanForSpeech(commandResult.message)
+                    if (clean.isNotBlank()) {
+                        speechOutput?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "jarvis-cmd")
+                    }
                 }
                 return
             }
@@ -297,12 +303,14 @@ private fun JarvisApp() {
             showSettings = true
             return
         }
+        prompt = ""
         busy = true
-        routeStatus = "ROUTING REQUEST…"
+        routeStatus = "CONNECTING LIVE STREAM…"
         answer = ""
         val speechBuffer = StringBuilder()
+        var firstSpeechChunkSent = false
         val systemInstruction = "You are JARVIS, a crisp, helpful Android voice and screen assistant. " +
-            "Give clear, direct answers suitable for speech output when concise."
+            "Respond naturally and concisely so your words sound great when spoken aloud."
         val messages = buildList {
             history.takeLast(10).forEach { turn ->
                 add(
@@ -327,6 +335,7 @@ private fun JarvisApp() {
                             mainHandler.post {
                                 answer = ""
                                 speechBuffer.setLength(0)
+                                firstSpeechChunkSent = false
                                 speechOutput?.stop()
                                 routeStatus = route.uppercase(Locale.ROOT)
                             }
@@ -336,8 +345,15 @@ private fun JarvisApp() {
                                 answer += delta
                                 if (shouldAutoSpeak && ttsReady) {
                                     speechBuffer.append(delta)
-                                    drainSpeechChunks(speechBuffer, speechOutput) {
-                                        voiceStatus = "SPEAKING LIVE RESPONSE"
+                                    val spokenChunks = drainRealtimeSpeechChunks(
+                                        buffer = speechBuffer,
+                                        isFirstChunk = !firstSpeechChunkSent
+                                    )
+                                    spokenChunks.forEach { chunk ->
+                                        val mode = if (!firstSpeechChunkSent) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                                        speechOutput?.speak(chunk, mode, null, "jarvis-stream")
+                                        firstSpeechChunkSent = true
+                                        voiceStatus = "SPEAKING LIVE…"
                                     }
                                 }
                             }
@@ -345,10 +361,11 @@ private fun JarvisApp() {
                     )
                 }
                 if (shouldAutoSpeak && ttsReady) {
-                    val remaining = speechBuffer.toString().trim()
+                    val remaining = cleanForSpeech(speechBuffer.toString())
                     if (remaining.isNotBlank()) {
-                        speechOutput?.speak(remaining, TextToSpeech.QUEUE_ADD, null, "jarvis-final")
-                        voiceStatus = "SPEAKING LIVE RESPONSE"
+                        val mode = if (!firstSpeechChunkSent) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                        speechOutput?.speak(remaining, mode, null, "jarvis-final")
+                        voiceStatus = "SPEAKING LIVE…"
                     }
                 }
                 answer = result.text
@@ -560,7 +577,7 @@ private fun JarvisApp() {
                             fontFamily = FontFamily.Monospace
                         )
                         Text(
-                            text = "FREEFALL-CLASS ANDROID AGENT • v1.0.0",
+                            text = "FREEFALL-CLASS ANDROID AGENT • v1.0.2",
                             color = JarvisColors.Muted,
                             fontSize = 9.sp,
                             letterSpacing = 1.4.sp,
@@ -689,7 +706,7 @@ private fun JarvisApp() {
                                     badgeColor = if (busy) JarvisColors.Emerald else JarvisColors.Cyan
                                 )
                                 Text(
-                                    text = answer.ifBlank { "…" },
+                                    text = if (busy) "${answer}▌" else answer.ifBlank { "…" },
                                     color = JarvisColors.Text,
                                     fontSize = 14.sp,
                                     lineHeight = 20.sp
@@ -698,7 +715,7 @@ private fun JarvisApp() {
                                     TextButton(
                                         onClick = {
                                             if (ttsReady && answer.isNotBlank()) {
-                                                speechOutput?.speak(answer, TextToSpeech.QUEUE_FLUSH, null, "jarvis-read")
+                                                speechOutput?.speak(cleanForSpeech(answer), TextToSpeech.QUEUE_FLUSH, null, "jarvis-read")
                                                 voiceStatus = "SPEAKING"
                                             }
                                         },
@@ -723,18 +740,44 @@ private fun JarvisApp() {
                             // Command Deck Input
                             HudCard {
                                 SectionHeader(title = "COMMAND INTERFACE", badge = voiceStatus, badgeColor = JarvisColors.Muted)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    QuickChip(
+                                        text = if (settings.autoSpeakResponses) "🔊 AUTO-SPEAK: ON" else "🔇 AUTO-SPEAK: OFF",
+                                        active = settings.autoSpeakResponses,
+                                        accent = JarvisColors.Emerald,
+                                        onClick = {
+                                            val updated = settings.copy(autoSpeakResponses = !settings.autoSpeakResponses)
+                                            ProviderConfigStore.save(context, updated)
+                                            settings = updated
+                                            if (!updated.autoSpeakResponses) speechOutput?.stop()
+                                            voiceStatus = if (updated.autoSpeakResponses) "AUTO-SPEAK ENABLED" else "AUTO-SPEAK MUTED"
+                                        }
+                                    )
+                                    QuickChip(
+                                        text = "⚡ LIVE STREAM",
+                                        active = busy,
+                                        accent = JarvisColors.Cyan,
+                                        onClick = { routeStatus = "SSE REALTIME STREAMING ACTIVE" }
+                                    )
+                                }
                                 OutlinedTextField(
                                     value = prompt,
                                     onValueChange = { prompt = it },
                                     modifier = Modifier.fillMaxWidth(),
-                                    label = { Text("Ask JARVIS or give a device command") },
+                                    label = { Text("Type a message — JARVIS replies & speaks live") },
                                     placeholder = { Text("e.g. Open YouTube · Read screen · Explain quantum dots") },
                                     minLines = 2,
                                     colors = fieldColors
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                     Button(
-                                        onClick = { toggleListening() },
+                                        onClick = {
+                                            speechOutput?.stop()
+                                            toggleListening()
+                                        },
                                         modifier = Modifier.weight(1f),
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = if (listening) JarvisColors.Crimson else JarvisColors.PanelElevated,
@@ -751,7 +794,7 @@ private fun JarvisApp() {
                                             containerColor = JarvisColors.Cyan,
                                             contentColor = JarvisColors.Bg
                                         )
-                                    ) { Text(if (busy) "STREAMING…" else "EXECUTE →", fontWeight = FontWeight.ExtraBold) }
+                                    ) { Text(if (busy) "STREAMING…" else "SEND →", fontWeight = FontWeight.ExtraBold) }
                                 }
                             }
                         }
@@ -1355,35 +1398,56 @@ private fun CapabilityRow(
     }
 }
 
-private fun drainSpeechChunks(
+/** Strips markdown punctuation so Android TextToSpeech speaks clean natural sentences. */
+internal fun cleanForSpeech(raw: String): String = raw
+    .replace(Regex("```[\\s\\S]*?```"), " code block ")
+    .replace(Regex("[*_`#~]+"), "")
+    .replace(Regex("^\\s*[-•]\\s+", RegexOption.MULTILINE), "")
+    .replace(Regex("\\s+"), " ")
+    .trim()
+
+/**
+ * Low-latency realtime speech chunker:
+ * - First chunk emits after just 3 completed words (or any clause break) for fast first-word audio.
+ * - Subsequent chunks emit every 5 completed words or on punctuation/newline breaks.
+ */
+internal fun drainRealtimeSpeechChunks(
     buffer: StringBuilder,
-    tts: TextToSpeech?,
-    onSpeaking: () -> Unit
-) {
-    var drain = true
-    while (drain) {
+    isFirstChunk: Boolean
+): List<String> {
+    val ready = mutableListOf<String>()
+    var first = isFirstChunk
+    while (true) {
         val buffered = buffer.toString()
-        val words = Regex("\\S+").findAll(buffered).toList()
-        if (words.size >= 10) {
-            val end = words[9].range.last
-            if (end < buffered.lastIndex && buffered[end + 1].isWhitespace()) {
-                val chunk = buffered.substring(0, end + 1).trim()
-                buffer.delete(0, end + 1)
-                if (chunk.isNotBlank()) {
-                    tts?.speak(chunk, TextToSpeech.QUEUE_ADD, null, "jarvis-stream")
-                    onSpeaking()
-                }
-            } else drain = false
-        } else {
-            val trimmed = buffered.trimEnd()
-            if (trimmed.endsWith(".") || trimmed.endsWith("!") || trimmed.endsWith("?")) {
-                buffer.setLength(0)
-                if (trimmed.isNotBlank()) {
-                    tts?.speak(trimmed, TextToSpeech.QUEUE_ADD, null, "jarvis-stream")
-                    onSpeaking()
-                }
+        if (buffered.isBlank()) break
+        val breakMatch = Regex("[.,!?;:\\n]+").find(buffered)
+        if (breakMatch != null && breakMatch.range.last < buffered.lastIndex) {
+            val end = breakMatch.range.last + 1
+            val piece = cleanForSpeech(buffered.substring(0, end))
+            buffer.delete(0, end)
+            if (piece.isNotBlank()) {
+                ready += piece
+                first = false
             }
-            drain = false
+            continue
         }
+        val minWords = if (first) 3 else 5
+        val words = Regex("\\S+").findAll(buffered).toList()
+        if (words.size >= minWords) {
+            val end = words[minWords - 1].range.last
+            if (end < buffered.lastIndex && buffered[end + 1].isWhitespace()) {
+                val piece = cleanForSpeech(buffered.substring(0, end + 1))
+                var nextStart = end + 1
+                while (nextStart < buffered.length && buffered[nextStart].isWhitespace()) nextStart++
+                buffer.delete(0, nextStart)
+                if (piece.isNotBlank()) {
+                    ready += piece
+                    first = false
+                }
+                continue
+            }
+        }
+        break
     }
+    return ready
 }

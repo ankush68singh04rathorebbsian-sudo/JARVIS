@@ -39,4 +39,21 @@ class JarvisCommandParsingTest {
         assertTrue(JarvisAppCommandRouter.isAutomationIntent("Guide me to dark mode"))
         assertFalse(JarvisAppCommandRouter.isAutomationIntent("Tell me a joke"))
     }
+
+    @Test fun stripsMarkdownForCleanTtsSpeech() {
+        assertEquals("Open Settings now", cleanForSpeech("**Open** `Settings` #now"))
+        assertEquals("First step Second step", cleanForSpeech("- First step\n- Second step"))
+    }
+
+    @Test fun drainsRealtimeSpeechChunksAtLowLatency() {
+        val buf = StringBuilder("Hello there my friend ")
+        val first = drainRealtimeSpeechChunks(buf, isFirstChunk = true)
+        assertEquals(listOf("Hello there my"), first)
+        assertEquals("friend ", buf.toString())
+
+        buf.append("here is the answer, ")
+        val next = drainRealtimeSpeechChunks(buf, isFirstChunk = false)
+        assertEquals(listOf("friend here is the answer,"), next)
+        assertEquals(" ", buf.toString())
+    }
 }
