@@ -24,11 +24,16 @@ JARVIS is an Android-first personal AI assistant inspired by the **observe → p
 
 ## Fixing Android "Blocked / Restricted Settings" on Sideloaded APKs
 
-Android 13–15 restricts Accessibility access for sideloaded APKs until explicitly allowed by the user:
-1. Open the **SETUP** tab in JARVIS.
-2. Tap **1. OPEN APP INFO (ALLOW RESTRICTED SETTINGS)**.
-3. On Android's App Info screen, tap the **⋮ menu** (top-right) → **Allow restricted settings**.
-4. Return to JARVIS and tap **ENABLE** on Accessibility, Microphone, Notifications, and Draw Over Other Apps.
+Android 13–15 restricts Accessibility access for sideloaded APKs until explicitly allowed — and **hides** the unlock button until you trigger the popup first:
+1. Open **Accessibility → Installed apps → JARVIS**, try toggling it ON, and dismiss the **“Restricted setting”** popup.
+2. Open **Settings → Apps → JARVIS** (App Info):
+   - **Samsung One UI 6/7+:** scroll to the **bottom row** → **Allow restricted settings**.
+   - **Pixel / Android 13:** tap the **⋮ menu** (top-right) → **Allow restricted settings**.
+3. If blocked before that on Samsung Galaxy devices, check **Settings → Security and privacy → Auto Blocker** (temporarily turn off to install/configure, then turn back on if desired).
+4. Alternatively, installing from a PC via `adb install -r app-debug.apk` uses Android's developer session installer instead of browser/file-manager sideloading.
+5. Return to **Accessibility → JARVIS** and switch it ON.
+
+Note: Capacitor preserves WebView/native data across upgrades **only** when every APK shares the exact same `applicationId` (`com.jarvis.android`), has a higher `versionCode`, and is signed with the **same permanent keystore** (`JARVIS_KEYSTORE_BASE64`, etc.). See [docs/UPDATE_AND_DATA_RETENTION.md](docs/UPDATE_AND_DATA_RETENTION.md).
 
 JARVIS never attempts to bypass OS permission dialogs or silently grant permissions.
 

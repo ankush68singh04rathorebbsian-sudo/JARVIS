@@ -908,32 +908,51 @@ private fun JarvisApp() {
                                 )
                             }
 
-                            // Android 13-15 Sideload Restricted Settings Help Card!
+                            // Android 13-15 & Samsung One UI Sideload Restricted Settings Help Card!
                             if (!capabilities.accessibilityEnabled) {
                                 HudCard(
                                     borderColor = JarvisColors.Amber,
                                     backgroundColor = Color(0xFF191308)
                                 ) {
                                     SectionHeader(
-                                        title = "ACCESSIBILITY BLOCKED? (ANDROID 13–15)",
-                                        badge = "FIX GUIDE",
+                                        title = "RESTRICTED SETTINGS FIX (SAMSUNG / ANDROID 13–15)",
+                                        badge = "EXACT ORDER",
                                         badgeColor = JarvisColors.Amber
                                     )
                                     Text(
-                                        "If Android grays out JARVIS Screen Automation with “Restricted setting” (normal for sideloaded APKs):\n" +
-                                            "1. Tap OPEN APP INFO below.\n" +
-                                            "2. Tap the ⋮ menu (top-right) → Allow restricted settings.\n" +
-                                            "3. Return here and tap ENABLE ACCESSIBILITY.",
+                                        "Android hides the unlock option until you trigger the block first:\n" +
+                                            "1. Tap OPEN ACCESSIBILITY below, tap JARVIS, try toggling it ON, and dismiss the “Restricted setting” popup.\n" +
+                                            "2. Tap OPEN APP INFO:\n" +
+                                            "   • Samsung One UI 6/7+: scroll to the BOTTOM row → Allow restricted settings.\n" +
+                                            "   • Pixel / Android 13: tap ⋮ (top-right) → Allow restricted settings.\n" +
+                                            "3. Still blocked or missing? Check Samsung Auto Blocker (Security & privacy) or install via USB adb (`adb install -r`).\n" +
+                                            "4. Return to Accessibility and switch JARVIS ON.",
                                         color = JarvisColors.Text,
-                                        fontSize = 12.sp,
-                                        lineHeight = 18.sp
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 17.sp
                                     )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                        OutlinedButton(
+                                            onClick = { settingsLauncher.launch(PermissionDiagnostics.accessibilityIntent()) },
+                                            modifier = Modifier.weight(1f),
+                                            border = BorderStroke(1.dp, JarvisColors.Amber)
+                                        ) {
+                                            Text("1. ACCESSIBILITY", color = JarvisColors.Amber, fontSize = 10.sp)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { settingsLauncher.launch(PermissionDiagnostics.appDetailsIntent(context)) },
+                                            modifier = Modifier.weight(1f),
+                                            border = BorderStroke(1.dp, JarvisColors.Amber)
+                                        ) {
+                                            Text("2. APP INFO", color = JarvisColors.Amber, fontSize = 10.sp)
+                                        }
+                                    }
                                     OutlinedButton(
-                                        onClick = { settingsLauncher.launch(PermissionDiagnostics.appDetailsIntent(context)) },
+                                        onClick = { settingsLauncher.launch(PermissionDiagnostics.securitySettingsIntent()) },
                                         modifier = Modifier.fillMaxWidth(),
-                                        border = BorderStroke(1.dp, JarvisColors.Amber)
+                                        border = BorderStroke(1.dp, JarvisColors.BorderGlow)
                                     ) {
-                                        Text("1. OPEN APP INFO (ALLOW RESTRICTED SETTINGS)", color = JarvisColors.Amber, fontSize = 11.sp)
+                                        Text("3. SECURITY & PRIVACY (SAMSUNG AUTO BLOCKER)", color = JarvisColors.Cyan, fontSize = 10.sp)
                                     }
                                 }
                             }
