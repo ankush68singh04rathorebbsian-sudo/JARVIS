@@ -26,7 +26,11 @@ internal sealed class ParsedSpecialCommand {
 }
 
 internal object JarvisAppCommandRouter {
-    private val APP_PREFIXES = listOf("open ", "launch ", "start ")
+    private val APP_PREFIXES = listOf("open ", "launch ", "start ", "go to ")
+    private val POLITE_PREFIX = Regex(
+        "^(?:(?:hey|ok|okay)\\s+jarvis[,\\s]+|jarvis[,\\s]+|please\\s+|kindly\\s+|can you\\s+|could you\\s+|will you\\s+)+",
+        RegexOption.IGNORE_CASE
+    )
 
     private val SETTINGS_SHORTCUTS = mapOf(
         setOf("open wifi settings", "wifi settings", "open wi-fi settings", "wi-fi settings") to
@@ -52,16 +56,19 @@ internal object JarvisAppCommandRouter {
     internal fun stripTrailingPunctuation(input: String): String =
         input.trim().trimEnd('.', '!', '?', ',', ';', ':').trim()
 
-    /** Case-insensitive extraction so "Open YouTube." yields "YouTube", not "Open YouTube.". */
+    internal fun normalizeCommand(rawCommand: String): String =
+        stripTrailingPunctuation(rawCommand).replace(POLITE_PREFIX, "").trim()
+
+    /** Case-insensitive extraction so "Please open the YouTube app." yields "YouTube". */
     internal fun extractAppTarget(rawCommand: String): String {
-        val cleaned = stripTrailingPunctuation(rawCommand)
+        val cleaned = normalizeCommand(rawCommand)
         val normalized = cleaned.lowercase(Locale.ROOT)
         for (prefix in APP_PREFIXES) {
             if (normalized.startsWith(prefix)) {
                 return cleaned.substring(prefix.length)
                     .trim()
-                    .removeSuffix(" app")
-                    .removeSuffix(" App")
+                    .replace(Regex("^the\\s+", RegexOption.IGNORE_CASE), "")
+                    .replace(Regex("\\s+app$", RegexOption.IGNORE_CASE), "")
                     .trim()
             }
         }
@@ -216,7 +223,7 @@ internal object JarvisAppCommandRouter {
     }
 
     fun execute(context: Context, rawCommand: String): JarvisCommandResult {
-        val command = stripTrailingPunctuation(rawCommand)
+        val command = normalizeCommand(rawCommand)
         val normalized = command.lowercase(Locale.ROOT)
 
         if (normalized in setOf("stop automation", "stop agent", "cancel automation", "emergency stop", "stop")) {

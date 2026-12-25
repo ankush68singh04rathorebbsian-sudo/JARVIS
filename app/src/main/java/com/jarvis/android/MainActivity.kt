@@ -276,9 +276,21 @@ private fun JarvisApp() {
         }
     }
 
-    fun submitQuery(rawText: String = prompt) {
+    fun submitQuery(rawText: String = prompt, skipRouter: Boolean = false) {
         val request = rawText.trim()
         if (request.isEmpty() || busy) return
+        if (!skipRouter) {
+            val commandResult = JarvisAppCommandRouter.execute(context, request)
+            if (commandResult.recognized) {
+                answer = commandResult.message
+                routeStatus = commandResult.status
+                voiceStatus = if (commandResult.launched) "COMMAND EXECUTED" else "COMMAND ROUTED"
+                if (settings.autoSpeakResponses && ttsReady) {
+                    speechOutput?.speak(commandResult.message, TextToSpeech.QUEUE_FLUSH, null, "jarvis-cmd")
+                }
+                return
+            }
+        }
         if (settings.keys.none { it.enabled && it.secret.isNotBlank() }) {
             answer = "No enabled Gemini API key found. Tap Settings to add your key."
             routeStatus = "API KEY REQUIRED"
@@ -392,7 +404,7 @@ private fun JarvisApp() {
                             prompt = spoken
                             voiceStatus = "VOICE CAPTURED"
                             if (settings.keys.any { it.enabled && it.secret.isNotBlank() }) {
-                                submitQuery(spoken)
+                                submitQuery(spoken, skipRouter = true)
                             }
                         }
                     } else {

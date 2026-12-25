@@ -8,6 +8,8 @@ import org.junit.Test
 class JarvisCommandParsingTest {
     @Test fun extractsCapitalizedAppCommandsWithoutKeepingPrefix() {
         assertEquals("YouTube", JarvisAppCommandRouter.extractAppTarget("Open YouTube"))
+        assertEquals("YouTube", JarvisAppCommandRouter.extractAppTarget("Please open the YouTube app."))
+        assertEquals("YouTube", JarvisAppCommandRouter.extractAppTarget("Hey Jarvis, go to YouTube"))
         assertEquals("Spotify", JarvisAppCommandRouter.extractAppTarget("Launch Spotify."))
         assertEquals("WhatsApp", JarvisAppCommandRouter.extractAppTarget("START WhatsApp app!"))
         assertEquals("", JarvisAppCommandRouter.extractAppTarget("What is the weather?"))
