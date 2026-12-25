@@ -32,7 +32,11 @@ data class GeminiProviderSettings(
     val defaultAgentMode: String = Mode.DRY_RUN.id,
     val maxAgentTurns: Int = 100,
     val agentTimeoutSeconds: Int = 600,
-    val visionEnabled: Boolean = false
+    val visionEnabled: Boolean = false,
+    val selectedVoiceName: String = "",
+    val speechRate: Float = 1.0f,
+    val speechPitch: Float = 1.0f,
+    val plainLanguageOnly: Boolean = true
 ) {
     companion object {
         const val MAX_ALLOWED_TURNS = 1000
@@ -132,6 +136,10 @@ object ProviderConfigStore {
             .put("maxAgentTurns", settings.maxAgentTurns.coerceIn(5, GeminiProviderSettings.MAX_ALLOWED_TURNS))
             .put("agentTimeoutSeconds", settings.agentTimeoutSeconds.coerceIn(60, GeminiProviderSettings.MAX_ALLOWED_TIMEOUT_SECONDS))
             .put("visionEnabled", settings.visionEnabled)
+            .put("selectedVoiceName", settings.selectedVoiceName)
+            .put("speechRate", settings.speechRate.coerceIn(0.75f, 1.4f).toDouble())
+            .put("speechPitch", settings.speechPitch.coerceIn(0.75f, 1.3f).toDouble())
+            .put("plainLanguageOnly", settings.plainLanguageOnly)
             .toString()
     }
 
@@ -169,7 +177,11 @@ object ProviderConfigStore {
             defaultAgentMode = defaultMode,
             maxAgentTurns = root.optInt("maxAgentTurns", 100).coerceIn(5, GeminiProviderSettings.MAX_ALLOWED_TURNS),
             agentTimeoutSeconds = root.optInt("agentTimeoutSeconds", 600).coerceIn(60, GeminiProviderSettings.MAX_ALLOWED_TIMEOUT_SECONDS),
-            visionEnabled = root.optBoolean("visionEnabled", false)
+            visionEnabled = root.optBoolean("visionEnabled", false),
+            selectedVoiceName = root.optString("selectedVoiceName", ""),
+            speechRate = root.optDouble("speechRate", 1.0).toFloat().coerceIn(0.75f, 1.4f),
+            speechPitch = root.optDouble("speechPitch", 1.0).toFloat().coerceIn(0.75f, 1.3f),
+            plainLanguageOnly = root.optBoolean("plainLanguageOnly", true)
         )
     }
 

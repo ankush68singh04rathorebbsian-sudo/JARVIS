@@ -175,6 +175,7 @@ private fun JarvisApp() {
     var listening by remember { mutableStateOf(false) }
     var voiceStatus by remember { mutableStateOf("VOICE STANDBY") }
     var showSettings by remember { mutableStateOf(false) }
+    var showVoicePicker by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
     var memoryQuery by remember { mutableStateOf("") }
     var recognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
@@ -308,9 +309,18 @@ private fun JarvisApp() {
         routeStatus = "CONNECTING LIVE STREAM…"
         answer = ""
         val speechBuffer = StringBuilder()
+        val rawAccumulated = StringBuilder()
         var firstSpeechChunkSent = false
-        val systemInstruction = "You are JARVIS, a crisp, helpful Android voice and screen assistant. " +
-            "Respond naturally and concisely so your words sound great when spoken aloud."
+        val systemInstruction = buildString {
+            append("You are JARVIS, a crisp, helpful Android voice and screen assistant. ")
+            if (settings.plainLanguageOnly) {
+                append("ALWAYS reply in plain, natural, readable spoken language only. ")
+                append("NEVER output code blocks, programming code, JSON, XML, HTML, shell commands, or markdown symbols (no **, *, #, backticks). ")
+                append("Explain everything simply like speaking directly to a friend.")
+            } else {
+                append("Respond clearly and concisely so your words sound great when spoken aloud.")
+            }
+        }
         val messages = buildList {
             history.takeLast(10).forEach { turn ->
                 add(
@@ -323,6 +333,7 @@ private fun JarvisApp() {
             add(GeminiMessage(role = "user", text = request))
         }
         val shouldAutoSpeak = settings.autoSpeakResponses
+        val plainOnly = settings.plainLanguageOnly
 
         scope.launch {
             try {
@@ -334,6 +345,7 @@ private fun JarvisApp() {
                         onRoute = { route ->
                             mainHandler.post {
                                 answer = ""
+                                rawAccumulated.setLength(0)
                                 speechBuffer.setLength(0)
                                 firstSpeechChunkSent = false
                                 speechOutput?.stop()
@@ -342,7 +354,9 @@ private fun JarvisApp() {
                         },
                         onText = { delta ->
                             mainHandler.post {
-                                answer += delta
+                                rawAccumulated.append(delta)
+                                val rawNow = rawAccumulated.toString()
+                                answer = if (plainOnly) cleanForReadableDisplay(rawNow) else rawNow
                                 if (shouldAutoSpeak && ttsReady) {
                                     speechBuffer.append(delta)
                                     val spokenChunks = drainRealtimeSpeechChunks(
@@ -368,10 +382,11 @@ private fun JarvisApp() {
                         voiceStatus = "SPEAKING LIVE…"
                     }
                 }
-                answer = result.text
+                val finalDisplay = if (plainOnly) cleanForReadableDisplay(result.text) else result.text
+                answer = finalDisplay.ifBlank { "Done." }
                 history = (history + listOf(
                     JarvisChatTurn("user", request),
-                    JarvisChatTurn("assistant", result.text)
+                    JarvisChatTurn("assistant", answer)
                 )).takeLast(40)
                 ConversationHistoryStore.save(context, history)
                 routeStatus = "${result.model} • ${result.keyLabel} • ${result.attempts} try"
@@ -442,7 +457,11 @@ private fun JarvisApp() {
         val tts = TextToSpeech(context) { status ->
             mainHandler.post {
                 ttsReady = status == TextToSpeech.SUCCESS
-                if (status != TextToSpeech.SUCCESS) voiceStatus = "TTS UNAVAILABLE"
+                if (ttsReady) {
+                    applyTtsVoiceSettings(speechOutput, settings)
+                } else {
+                    voiceStatus = "TTS UNAVAILABLE"
+                }
             }
         }
         speechOutput = tts
@@ -577,7 +596,7 @@ private fun JarvisApp() {
                             fontFamily = FontFamily.Monospace
                         )
                         Text(
-                            text = "FREEFALL-CLASS ANDROID AGENT • v1.0.2",
+                            text = "FREEFALL-CLASS ANDROID AGENT • v1.0.3",
                             color = JarvisColors.Muted,
                             fontSize = 9.sp,
                             letterSpacing = 1.4.sp,
@@ -757,10 +776,21 @@ private fun JarvisApp() {
                                         }
                                     )
                                     QuickChip(
-                                        text = "⚡ LIVE STREAM",
-                                        active = busy,
+                                        text = "🗣 VOICE",
+                                        active = settings.selectedVoiceName.isNotBlank(),
                                         accent = JarvisColors.Cyan,
-                                        onClick = { routeStatus = "SSE REALTIME STREAMING ACTIVE" }
+                                        onClick = { showVoicePicker = true }
+                                    )
+                                    QuickChip(
+                                        text = if (settings.plainLanguageOnly) "PLAIN REPLY: ON" else "PLAIN REPLY: OFF",
+                                        active = settings.plainLanguageOnly,
+                                        accent = JarvisColors.Emerald,
+                                        onClick = {
+                                            val updated = settings.copy(plainLanguageOnly = !settings.plainLanguageOnly)
+                                            ProviderConfigStore.save(context, updated)
+                                            settings = updated
+                                            voiceStatus = if (updated.plainLanguageOnly) "NO-CODE PLAIN MODE" else "RAW REPLIES ALLOWED"
+                                        }
                                     )
                                 }
                                 OutlinedTextField(
@@ -1329,9 +1359,31 @@ private fun JarvisApp() {
                 ProviderConfigStore.save(context, updated)
                 settings = updated
                 selectedMode = Mode.of(updated.defaultAgentMode)
+                applyTtsVoiceSettings(speechOutput, updated)
                 showSettings = false
                 refreshCapabilities()
                 routeStatus = "SETTINGS ENCRYPTED & SAVED"
+            }
+        )
+    }
+
+    if (showVoicePicker) {
+        VoicePickerDialog(
+            tts = speechOutput,
+            initial = settings,
+            onDismiss = { showVoicePicker = false },
+            onSave = { voiceName, rate, pitch, plainOnly ->
+                val updated = settings.copy(
+                    selectedVoiceName = voiceName,
+                    speechRate = rate,
+                    speechPitch = pitch,
+                    plainLanguageOnly = plainOnly
+                )
+                ProviderConfigStore.save(context, updated)
+                settings = updated
+                applyTtsVoiceSettings(speechOutput, updated)
+                showVoicePicker = false
+                voiceStatus = "VOICE UPDATED"
             }
         )
     }
@@ -1398,9 +1450,25 @@ private fun CapabilityRow(
     }
 }
 
-/** Strips markdown punctuation so Android TextToSpeech speaks clean natural sentences. */
+/** Removes fenced/unclosed code blocks, HTML/XML tags, JSON objects, and markdown symbols for plain readable replies. */
+internal fun cleanForReadableDisplay(raw: String): String = raw
+    .replace(Regex("```[\\s\\S]*?```"), " ")
+    .replace(Regex("```[\\s\\S]*$"), " ")
+    .replace(Regex("<[^>]{1,120}>"), " ")
+    .replace(Regex("\\{\\s*\"[^\"]+\"\\s*:[\\s\\S]*?\\}"), " ")
+    .replace(Regex("[*_`#~]+"), "")
+    .replace(Regex("^[ \\t]*[-•]\\s+", RegexOption.MULTILINE), "• ")
+    .replace(Regex("[ \\t]{2,}"), " ")
+    .replace(Regex("\\n{3,}"), "\n\n")
+    .trim()
+
+/** Strips markdown, code blocks, tags, JSON, and URLs so Android TextToSpeech speaks clean natural sentences. */
 internal fun cleanForSpeech(raw: String): String = raw
-    .replace(Regex("```[\\s\\S]*?```"), " code block ")
+    .replace(Regex("```[\\s\\S]*?```"), " ")
+    .replace(Regex("```[\\s\\S]*$"), " ")
+    .replace(Regex("<[^>]{1,120}>"), " ")
+    .replace(Regex("\\{\\s*\"[^\"]+\"\\s*:[\\s\\S]*?\\}"), " ")
+    .replace(Regex("https?://\\S+"), "link")
     .replace(Regex("[*_`#~]+"), "")
     .replace(Regex("^\\s*[-•]\\s+", RegexOption.MULTILINE), "")
     .replace(Regex("\\s+"), " ")

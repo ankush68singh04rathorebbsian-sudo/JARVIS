@@ -380,7 +380,11 @@ internal fun ProviderSettingsDialog(
                         defaultAgentMode = defaultMode.id,
                         maxAgentTurns = turns,
                         agentTimeoutSeconds = if (turns >= 500) GeminiProviderSettings.MAX_ALLOWED_TIMEOUT_SECONDS else initial.agentTimeoutSeconds,
-                        visionEnabled = visionEnabled
+                        visionEnabled = visionEnabled,
+                        selectedVoiceName = initial.selectedVoiceName,
+                        speechRate = initial.speechRate,
+                        speechPitch = initial.speechPitch,
+                        plainLanguageOnly = initial.plainLanguageOnly
                     )
                 )
             }) { Text("SAVE SETTINGS", color = JarvisColors.Cyan, fontWeight = FontWeight.Bold) }

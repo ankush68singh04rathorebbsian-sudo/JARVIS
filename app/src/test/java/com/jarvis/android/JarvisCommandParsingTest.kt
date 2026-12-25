@@ -43,6 +43,18 @@ class JarvisCommandParsingTest {
     @Test fun stripsMarkdownForCleanTtsSpeech() {
         assertEquals("Open Settings now", cleanForSpeech("**Open** `Settings` #now"))
         assertEquals("First step Second step", cleanForSpeech("- First step\n- Second step"))
+        assertEquals(
+            "Here is the answer. Done.",
+            cleanForSpeech("Here is the answer. ```kotlin\nval x = 1\n``` {\"verb\":\"tap\"} Done.")
+        )
+        assertEquals(
+            "Visit link for info",
+            cleanForSpeech("Visit https://example.com/a for <b>info</b>")
+        )
+        assertEquals(
+            "Plain answer only.",
+            cleanForReadableDisplay("Plain **answer** only. ```python\nprint(1)\n``` {\"k\":\"v\"} <div></div>")
+        )
     }
 
     @Test fun drainsRealtimeSpeechChunksAtLowLatency() {
