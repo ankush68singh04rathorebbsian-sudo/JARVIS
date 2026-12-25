@@ -81,36 +81,46 @@ internal fun JarvisOrb(
     state: OrbState,
     subtitle: String,
     size: Dp = 176.dp,
+    lowMemoryMode: Boolean = false,
     onClick: () -> Unit
 ) {
-    val transition = rememberInfiniteTransition(label = "orb")
-    val spinFast by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(if (state == OrbState.STANDBY) 14000 else 4200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "spinFast"
-    )
-    val spinReverse by transition.animateFloat(
-        initialValue = 360f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(if (state == OrbState.STANDBY) 22000 else 7000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "spinReverse"
-    )
-    val pulse by transition.animateFloat(
-        initialValue = 0.88f,
-        targetValue = 1.08f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(if (state == OrbState.STANDBY) 2600 else 950, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse"
-    )
+    val spinFast: Float
+    val spinReverse: Float
+    val pulse: Float
+    if (lowMemoryMode && state == OrbState.STANDBY) {
+        spinFast = 18f
+        spinReverse = 340f
+        pulse = 1.0f
+    } else {
+        val transition = rememberInfiniteTransition(label = "orb")
+        spinFast = transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(if (state == OrbState.STANDBY) 14000 else 4200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "spinFast"
+        ).value
+        spinReverse = transition.animateFloat(
+            initialValue = 360f,
+            targetValue = 0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(if (state == OrbState.STANDBY) 22000 else 7000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "spinReverse"
+        ).value
+        pulse = transition.animateFloat(
+            initialValue = 0.88f,
+            targetValue = 1.08f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(if (state == OrbState.STANDBY) 2600 else 950, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "pulse"
+        ).value
+    }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,

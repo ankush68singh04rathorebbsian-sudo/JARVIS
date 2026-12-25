@@ -1,6 +1,8 @@
 package com.jarvis.android
 
 import android.Manifest
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -23,8 +25,15 @@ internal data class CapabilityStatus(
     val speechAvailable: Boolean,
     val networkOnline: Boolean,
     val enabledKeyCount: Int,
-    val totalKeyCount: Int
+    val totalKeyCount: Int,
+    val freeRamMb: Long,
+    val totalRamMb: Long,
+    val lowRamDevice: Boolean,
+    val lastExitSummary: String?
 ) {
+    val lowMemoryPressure: Boolean
+        get() = lowRamDevice || (freeRamMb in 1L..850L)
+
     val readinessCount: Int
         get() = listOf(
             micGranted,
@@ -43,7 +52,8 @@ internal data class CapabilityStatus(
 }
 
 /**
- * Inspects real Android permission/service status and builds sanctioned Settings intents.
+ * Inspects real Android permission/service status, live RAM headroom, and Android 11-17
+ * process exit reasons (including Android 17's MemoryLimiter).
  * Never attempts to bypass Android security or silently grant permissions.
  */
 internal object PermissionDiagnostics {
@@ -68,6 +78,14 @@ internal object PermissionDiagnostics {
         val speechAvailable = runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
         val online = isNetworkAvailable(context)
 
+        val memInfo = ActivityManager.MemoryInfo()
+        val am = context.getSystemService(ActivityManager::class.java)
+        am?.getMemoryInfo(memInfo)
+        val freeMb = memInfo.availMem / (1024L * 1024L)
+        val totalMb = memInfo.totalMem / (1024L * 1024L)
+        val lowRam = memInfo.lowMemory || (am?.isLowRamDevice == true) || (totalMb in 1L..4608L)
+        val lastExit = readLastInterestingExitReason(am, context.packageName)
+
         return CapabilityStatus(
             micGranted = mic,
             notificationsGranted = notifications,
@@ -78,8 +96,34 @@ internal object PermissionDiagnostics {
             speechAvailable = speechAvailable,
             networkOnline = online,
             enabledKeyCount = settings.keys.count { it.enabled && it.secret.isNotBlank() },
-            totalKeyCount = settings.keys.size
+            totalKeyCount = settings.keys.size,
+            freeRamMb = freeMb,
+            totalRamMb = totalMb,
+            lowRamDevice = lowRam,
+            lastExitSummary = lastExit
         )
+    }
+
+    /** Detects Android 17 MemoryLimiter (reason 17 / "MemoryLimiter:AnonSwap") and low-memory kills. */
+    private fun readLastInterestingExitReason(am: ActivityManager?, pkg: String): String? {
+        if (am == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return runCatching {
+            val reasons = am.getHistoricalProcessExitReasons(pkg, 0, 3)
+            val hit = reasons.firstOrNull { info ->
+                info.reason == ApplicationExitInfo.REASON_LOW_MEMORY ||
+                    info.reason == 17 || // Android 17 QPR2+ REASON_MEMORY_LIMITER
+                    info.description.orEmpty().contains("MemoryLimiter", ignoreCase = true) ||
+                    info.reason == ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE
+            } ?: return@runCatching null
+            when {
+                hit.reason == 17 || hit.description.orEmpty().contains("MemoryLimiter", ignoreCase = true) ->
+                    "Last close: Android 17 MemoryLimiter (${hit.pss / 1024} MB PSS)"
+                hit.reason == ApplicationExitInfo.REASON_LOW_MEMORY ->
+                    "Last close: Low RAM kill (${hit.pss / 1024} MB PSS)"
+                else ->
+                    "Last close: Resource limit (${hit.reason})"
+            }
+        }.getOrNull()
     }
 
     fun isNetworkAvailable(context: Context): Boolean = runCatching {
@@ -90,7 +134,7 @@ internal object PermissionDiagnostics {
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }.getOrDefault(false)
 
-    /** Opens App Info so sideloaded APK users on Android 13-15 can tap ⋮ → Allow restricted settings. */
+    /** Opens App Info so sideloaded APK users on Android 13-17 / One UI 6-9 can unlock restricted settings. */
     fun appDetailsIntent(context: Context): Intent = Intent(
         Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
         Uri.fromParts("package", context.packageName, null)

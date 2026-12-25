@@ -79,6 +79,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import android.content.ComponentCallbacks2
+import android.webkit.WebView
 import com.getcapacitor.BridgeActivity
 import com.jarvis.android.actioncore.Mode
 import com.jarvis.capacitor.JarvisBridgePlugin
@@ -94,9 +96,21 @@ class MainActivity : BridgeActivity() {
         registerPlugin(JarvisBridgePlugin::class.java)
         super.onCreate(savedInstanceState)
 
+        // Low-RAM guard (crucial on 4 GB Galaxy M17 / Android 17 MemoryLimiter):
+        // pause the idle Capacitor WebView and waive its renderer priority so Android
+        // frees Chromium memory before touching the native HUD or services.
+        bridge?.webView?.let { webView ->
+            webView.onPause()
+            webView.pauseTimers()
+            webView.visibility = android.view.View.GONE
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, true)
+            }
+        }
+
         val host = findViewById<FrameLayout>(android.R.id.content)
         val webRuntime = host.getChildAt(0)
-        webRuntime?.alpha = 0.01f
+        webRuntime?.alpha = 0f
 
         val nativeHud = ComposeView(this).apply {
             isClickable = true
@@ -110,6 +124,24 @@ class MainActivity : BridgeActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         )
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        val aggressive = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+        JarvisRuntime.trimMemory(aggressive)
+        if (aggressive) {
+            runCatching { bridge?.webView?.clearCache(false) }
+        }
+    }
+
+    @Deprecated("Deprecated in Android API; kept as fallback for older One UI devices.")
+    override fun onLowMemory() {
+        @Suppress("DEPRECATION")
+        super.onLowMemory()
+        JarvisRuntime.trimMemory(aggressive = true)
+        runCatching { bridge?.webView?.clearCache(false) }
     }
 }
 
@@ -162,8 +194,15 @@ private fun JarvisApp() {
     // Re-check all permissions and Android service states whenever the user returns to JARVIS.
     DisposableEffect(lifecycleOwner, settings) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                refreshCapabilities()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> refreshCapabilities()
+                Lifecycle.Event.ON_STOP -> {
+                    // Android 17 silences background audio without a WIU foreground service.
+                    if (!JarvisWakeWordService.isRunning) {
+                        speechOutput?.stop()
+                    }
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -579,8 +618,10 @@ private fun JarvisApp() {
                                         listening -> voiceStatus
                                         wakeRunning -> wakeStatus
                                         busy -> routeStatus
+                                        capabilities.lowMemoryPressure -> "Low-RAM Guard • ${capabilities.freeRamMb} MB free"
                                         else -> "Tap orb to talk • ${settings.selectedModel}"
                                     },
+                                    lowMemoryMode = capabilities.lowMemoryPressure,
                                     onClick = { toggleListening() }
                                 )
                             }
@@ -915,17 +956,17 @@ private fun JarvisApp() {
                                     backgroundColor = Color(0xFF191308)
                                 ) {
                                     SectionHeader(
-                                        title = "RESTRICTED SETTINGS FIX (SAMSUNG / ANDROID 13–15)",
+                                        title = "RESTRICTED SETTINGS (ONE UI 6–9 / ANDROID 13–17)",
                                         badge = "EXACT ORDER",
                                         badgeColor = JarvisColors.Amber
                                     )
                                     Text(
                                         "Android hides the unlock option until you trigger the block first:\n" +
-                                            "1. Tap OPEN ACCESSIBILITY below, tap JARVIS, try toggling it ON, and dismiss the “Restricted setting” popup.\n" +
-                                            "2. Tap OPEN APP INFO:\n" +
-                                            "   • Samsung One UI 6/7+: scroll to the BOTTOM row → Allow restricted settings.\n" +
+                                            "1. Tap 1. ACCESSIBILITY below, tap JARVIS, try toggling it ON, and dismiss the “Restricted setting” popup.\n" +
+                                            "2. Tap 2. APP INFO:\n" +
+                                            "   • Samsung One UI 6/7/8/9: scroll to the BOTTOM row → Allow restricted settings.\n" +
                                             "   • Pixel / Android 13: tap ⋮ (top-right) → Allow restricted settings.\n" +
-                                            "3. Still blocked or missing? Check Samsung Auto Blocker (Security & privacy) or install via USB adb (`adb install -r`).\n" +
+                                            "3. Still blocked or warned? Open 3. SECURITY & PRIVACY and check Samsung Auto Blocker (One UI 9 also adds AI privacy alerts).\n" +
                                             "4. Return to Accessibility and switch JARVIS ON.",
                                         color = JarvisColors.Text,
                                         fontSize = 11.5.sp,
@@ -1030,6 +1071,20 @@ private fun JarvisApp() {
                                 ok = capabilities.networkOnline,
                                 buttonLabel = "RECHECK"
                             ) { refreshCapabilities() }
+
+                            CapabilityRow(
+                                title = "RAM & Android 17 Memory Guard",
+                                detail = buildString {
+                                    append("${capabilities.freeRamMb} MB free / ${capabilities.totalRamMb} MB total")
+                                    if (capabilities.lowMemoryPressure) append(" • Low-RAM Guard ON (WebView waived)")
+                                    capabilities.lastExitSummary?.let { append(" • $it") }
+                                },
+                                ok = !capabilities.lowMemoryPressure,
+                                buttonLabel = "TRIM NOW"
+                            ) {
+                                JarvisRuntime.trimMemory(aggressive = true)
+                                refreshCapabilities()
+                            }
                         }
 
                         HudTab.MEMORY -> {

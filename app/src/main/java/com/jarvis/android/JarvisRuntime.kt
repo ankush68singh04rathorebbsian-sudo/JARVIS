@@ -166,6 +166,18 @@ internal object JarvisRuntime {
         }
     }
 
+    /** Releases transient UI buffers when Android reports low memory or UI hidden. */
+    fun trimMemory(aggressive: Boolean) {
+        if (aggressive) {
+            _overlayHighlight.value = null
+        }
+        val current = _agentState.value
+        val limit = if (aggressive) 8 else 20
+        if (current.steps.size > limit) {
+            _agentState.value = current.copy(steps = current.steps.takeLast(limit))
+        }
+    }
+
     fun emitHighlight(
         left: Int,
         top: Int,

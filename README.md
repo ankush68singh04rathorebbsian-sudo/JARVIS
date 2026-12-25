@@ -35,6 +35,14 @@ Android 13–15 restricts Accessibility access for sideloaded APKs until explici
 
 Note: Capacitor preserves WebView/native data across upgrades **only** when every APK shares the exact same `applicationId` (`com.jarvis.android`), has a higher `versionCode`, and is signed with the **same permanent keystore** (`JARVIS_KEYSTORE_BASE64`, etc.). See [docs/UPDATE_AND_DATA_RETENTION.md](docs/UPDATE_AND_DATA_RETENTION.md).
 
+## Android 17 / One UI 9 & 4 GB RAM Compatibility (Galaxy M17)
+
+- **Idle WebView Throttling:** Keeps Capacitor `BridgeActivity` intact for hybrid upgrades while pausing timers, hiding the unused view, and setting `RENDERER_PRIORITY_WAIVE` so Android 17 can reclaim Chromium memory before touching the native HUD.
+- **Auto Low-RAM Guard:** Automatically detected on devices with `<= 4.5 GB` total RAM or `< 850 MB` free RAM — freezes idle orb spin animations, trims transient timeline state on `onTrimMemory()` / `onLowMemory()`, and surfaces a live RAM + **Android 17 `MemoryLimiter`** exit-reason monitor in the **SETUP** tab.
+- **Android 17 Background Audio Hardening:** Stops TTS cleanly on `ON_STOP` when no foreground service is running, avoiding silent background audio failures.
+- **Per-App Keystore Limit Safe:** Reuses a single cached AES-256-GCM Android Keystore key (`jarvis_provider_config_aes_v1`) across provider config, history, and the Capacitor bridge.
+- **One UI 9 Auto Blocker & Restricted Settings:** Updated **SETUP** tab gives the exact trigger-first unlock flow and a direct Security & Privacy shortcut.
+
 JARVIS never attempts to bypass OS permission dialogs or silently grant permissions.
 
 ## Build & Test
