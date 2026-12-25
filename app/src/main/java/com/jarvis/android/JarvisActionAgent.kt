@@ -1,5 +1,6 @@
 package com.jarvis.android
 
+import android.content.Context
 import com.jarvis.android.actioncore.Agent
 import com.jarvis.android.actioncore.AgentConfig
 import com.jarvis.android.actioncore.AgentEvent
@@ -9,7 +10,7 @@ import com.jarvis.android.actioncore.Provider
 import com.jarvis.android.actioncore.ProviderException
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Uses JARVIS's existing encrypted multi-key Gemini gateway as Action's model provider. */
+/** Uses JARVIS's shared encrypted multi-key Gemini gateway as Action's model provider. */
 internal class JarvisActionProvider(
     private val settings: GeminiProviderSettings,
     private val gateway: GeminiFailoverGateway,
@@ -57,25 +58,28 @@ internal object JarvisActionAgent {
     @Volatile private var activeAgent: Agent? = null
     private val startGuard = AtomicBoolean(false)
 
-    fun isRunning(): Boolean = activeAgent != null
+    fun isRunning(): Boolean = startGuard.get()
 
     fun stop() {
+        JarvisRuntime.cancelPendingConfirmation()
+        JarvisRuntime.clearHighlight()
         activeAgent?.stop("Stopped by user.")
     }
 
-    fun start(context: android.content.Context, task: String, mode: Mode = Mode.DRY_RUN): Boolean {
+    fun start(context: Context, task: String, mode: Mode = Mode.DRY_RUN): Boolean {
         if (task.isBlank()) return false
         val service = JarvisAccessibilityService.currentService() ?: return false
         val settings = ProviderConfigStore.load(context)
         if (settings.keys.none { it.enabled && it.secret.isNotBlank() }) return false
 
         if (!startGuard.compareAndSet(false, true)) return false
+        JarvisRuntime.onAgentStarted(task, mode)
         Thread({
             val device = JarvisActionDevice(service)
-            val provider = JarvisActionProvider(settings, GeminiFailoverGateway(), device)
+            val provider = JarvisActionProvider(settings, JarvisRuntime.gateway, device)
             val config = AgentConfig(
                 mode = mode,
-                maxTurns = 5,
+                maxTurns = 6,
                 maxSeconds = 90,
                 maxTokens = 900,
                 confirmations = true
@@ -84,9 +88,12 @@ internal object JarvisActionAgent {
             activeAgent = agent
             try {
                 agent.run(task)
+            } catch (err: Exception) {
+                JarvisRuntime.onAgentFinished(err.message ?: "Agent run failed.", isError = true)
             } finally {
                 activeAgent = null
                 startGuard.set(false)
+                JarvisRuntime.clearHighlight()
             }
         }, "jarvis-action-agent").apply {
             isDaemon = true

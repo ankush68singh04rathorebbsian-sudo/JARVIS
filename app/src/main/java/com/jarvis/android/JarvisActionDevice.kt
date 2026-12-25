@@ -2,27 +2,33 @@ package com.jarvis.android
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.Intent
 import android.graphics.Path
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.DisplayMetrics
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
+import com.jarvis.android.actioncore.AgentEvent
 import com.jarvis.android.actioncore.Command
 import com.jarvis.android.actioncore.Device
+import com.jarvis.android.actioncore.Element
 import com.jarvis.android.actioncore.ExecResult
 import com.jarvis.android.actioncore.Frame
 import com.jarvis.android.actioncore.Mode
 import com.jarvis.android.actioncore.ScreenReader
 import com.jarvis.android.actioncore.Verdict
+import com.jarvis.android.actioncore.confirmQuestion
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * JARVIS adapter for the Action Android automation core.
- * Accessibility is used only after the user explicitly enables the service.
- * Screenshots are intentionally not captured in this first adapter; the agent
- * receives the visible accessibility element table and password-safe labels.
+ * JARVIS adapter for the Action Android / Freefall automation core.
+ * - Reads visible non-password UI labels via Accessibility (only when the user starts a task).
+ * - Highlights targeted elements with a click-through reticle when the floating overlay is active.
+ * - Pauses for explicit user confirmation on risky actions (fail-closed on deny or timeout).
  */
 internal class JarvisActionDevice(
     private val service: AccessibilityService
@@ -31,12 +37,21 @@ internal class JarvisActionDevice(
     private val reader = ScreenReader(service)
     @Volatile private var latestNodes: Map<Int, AccessibilityNodeInfo> = emptyMap()
 
+    private fun readScreenSize(): Pair<Int, Int> {
+        val wm = service.getSystemService(WindowManager::class.java)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = wm.currentWindowMetrics.bounds
+            bounds.width().coerceAtLeast(1) to bounds.height().coerceAtLeast(1)
+        } else {
+            val metrics = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay.getRealMetrics(metrics)
+            metrics.widthPixels.coerceAtLeast(1) to metrics.heightPixels.coerceAtLeast(1)
+        }
+    }
+
     override fun capture(seq: Int): Frame? = onMain {
-        val metrics = DisplayMetrics()
-        @Suppress("DEPRECATION")
-        service.getSystemService(android.view.WindowManager::class.java).defaultDisplay.getRealMetrics(metrics)
-        val width = metrics.widthPixels.coerceAtLeast(1)
-        val height = metrics.heightPixels.coerceAtLeast(1)
+        val (width, height) = readScreenSize()
         val result = reader.read(width, height, 1.0)
         latestNodes = result.nodes
         Frame(
@@ -53,8 +68,50 @@ internal class JarvisActionDevice(
         )
     }
 
+    private fun highlightElement(el: Element?, label: String, risky: Boolean = false) {
+        if (el == null) return
+        JarvisRuntime.emitHighlight(
+            left = el.x,
+            top = el.y,
+            width = el.w,
+            height = el.h,
+            label = label,
+            isRisky = risky
+        )
+    }
+
     override fun execute(cmd: Command, frame: Frame, mode: Mode, planNumber: Int): ExecResult {
+        val targetElement = cmd.element ?: when (cmd.verb) {
+            "tap", "long", "point_at", "circle", "box" -> frame.table?.hit(cmd.x, cmd.y)
+            else -> null
+        }
+
+        // Visual Skydive/Freefall target highlight for Dry Run, Guide, and Act!
+        when (cmd.verb) {
+            "el_press", "el_long", "el_type", "el_focus", "el_scroll", "el_point", "el_box",
+            "tap", "long", "point_at", "circle", "box" -> {
+                val badge = when (mode) {
+                    Mode.DRY_RUN -> "PLAN #$planNumber: ${cmd.describe()}"
+                    Mode.GUIDE -> cmd.text.ifBlank { cmd.describe() }
+                    Mode.ACT -> cmd.describe()
+                }
+                if (targetElement != null) {
+                    highlightElement(targetElement, badge, risky = false)
+                } else if (cmd.x > 0 || cmd.y > 0) {
+                    JarvisRuntime.emitHighlight(
+                        left = (cmd.x - 42).coerceAtLeast(0),
+                        top = (cmd.y - 42).coerceAtLeast(0),
+                        width = 84,
+                        height = 84,
+                        label = badge
+                    )
+                }
+                JarvisRuntime.recordAgentStep(AgentStepKind.HIGHLIGHT, badge)
+            }
+        }
+
         if (mode != Mode.ACT) return ExecResult.OK
+
         return onMain {
             val node = when (cmd.verb) {
                 "el_press", "el_long", "el_type", "el_focus", "el_scroll" -> latestNodes[cmd.el]
@@ -101,7 +158,11 @@ internal class JarvisActionDevice(
                     val action = if (cmd.dy >= 0) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
                     if (node?.performAction(action) == true) ExecResult.OK else ExecResult.fail("That element cannot scroll.")
                 }
-                "wait", "say", "note", "done", "answer", "point_at", "el_point", "circle", "arrow", "box", "el_box", "label", "step", "clear" -> ExecResult.OK
+                "clear" -> {
+                    JarvisRuntime.clearHighlight()
+                    ExecResult.OK
+                }
+                "wait", "say", "note", "done", "answer", "point_at", "el_point", "circle", "arrow", "box", "el_box", "label", "step" -> ExecResult.OK
                 else -> ExecResult.fail("Unsupported automation command: ${cmd.verb}")
             }
         } ?: ExecResult.fail("Android accessibility action timed out.")
@@ -152,8 +213,9 @@ internal class JarvisActionDevice(
     }
 
     override fun confirm(cmd: Command, verdict: Verdict): Boolean {
-        // Until a visible confirmation UI is implemented, risky operations fail closed.
-        return false
+        val question = confirmQuestion(cmd, verdict)
+        highlightElement(cmd.element, "CONFIRM REQUIRED", risky = true)
+        return JarvisRuntime.requestConfirmation(question, verdict.reason, timeoutSeconds = 30L)
     }
 
     override fun crop(frame: Frame, x: Int, y: Int, w: Int, h: Int): ByteArray? = null
@@ -162,18 +224,33 @@ internal class JarvisActionDevice(
         Thread.sleep(450L)
     }
 
-    override fun event(e: com.jarvis.android.actioncore.AgentEvent) {
-        val message = when (e) {
-            is com.jarvis.android.actioncore.AgentEvent.Status -> e.text
-            is com.jarvis.android.actioncore.AgentEvent.Planned -> "Planned: ${e.cmd.describe()}"
-            is com.jarvis.android.actioncore.AgentEvent.Ran -> "Executed: ${e.cmd.describe()}"
-            is com.jarvis.android.actioncore.AgentEvent.Refused -> "Blocked: ${e.why}"
-            is com.jarvis.android.actioncore.AgentEvent.Said -> e.text
-            is com.jarvis.android.actioncore.AgentEvent.Answer -> e.text
-            is com.jarvis.android.actioncore.AgentEvent.Log -> e.text
-            is com.jarvis.android.actioncore.AgentEvent.Finished -> "Automation ${e.result.status}: ${e.result.summary.ifBlank { e.result.error }}"
+    override fun event(e: AgentEvent) {
+        val (kind, message) = when (e) {
+            is AgentEvent.Status -> AgentStepKind.STATUS to e.text
+            is AgentEvent.Planned -> AgentStepKind.PLAN to "Plan #${e.n}: ${e.cmd.describe()}"
+            is AgentEvent.Ran -> AgentStepKind.EXEC to "Executed: ${e.cmd.describe()}"
+            is AgentEvent.Refused -> AgentStepKind.BLOCKED to "Blocked: ${e.why}"
+            is AgentEvent.Said -> AgentStepKind.SPEAK to e.text
+            is AgentEvent.Answer -> AgentStepKind.SPEAK to e.text
+            is AgentEvent.Log -> AgentStepKind.STATUS to e.text
+            is AgentEvent.Finished -> {
+                val summary = "Automation ${e.result.status}: ${e.result.summary.ifBlank { e.result.error }}".trim()
+                val isErr = e.result.status.lowercase() in setOf("error", "failed")
+                JarvisRuntime.onAgentFinished(summary, isErr)
+                service.sendBroadcast(
+                    Intent(ACTION_AGENT_EVENT)
+                        .setPackage(service.packageName)
+                        .putExtra(EXTRA_AGENT_MESSAGE, summary)
+                )
+                return
+            }
         }
-        service.sendBroadcast(android.content.Intent(ACTION_AGENT_EVENT).setPackage(service.packageName).putExtra(EXTRA_AGENT_MESSAGE, message))
+        JarvisRuntime.recordAgentStep(kind, message)
+        service.sendBroadcast(
+            Intent(ACTION_AGENT_EVENT)
+                .setPackage(service.packageName)
+                .putExtra(EXTRA_AGENT_MESSAGE, message)
+        )
     }
 
     private fun <T> onMain(block: () -> T): T? {

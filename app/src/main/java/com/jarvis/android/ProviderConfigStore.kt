@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.jarvis.android.actioncore.Mode
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.KeyStore
@@ -13,23 +14,37 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-internal data class GeminiKeySlot(
+data class GeminiKeySlot(
     val id: String = UUID.randomUUID().toString(),
     val label: String,
     val secret: String,
     val enabled: Boolean = true
 )
 
-internal data class GeminiProviderSettings(
+data class GeminiProviderSettings(
     val keys: List<GeminiKeySlot> = emptyList(),
-    val models: List<String> = listOf("gemini-3.8-flash", "gemini-3.5-flash-lite"),
-    val selectedModel: String = "gemini-3.8-flash",
+    val models: List<String> = DEFAULT_MODELS,
+    val selectedModel: String = DEFAULT_MODELS.first(),
     val keyFailoverEnabled: Boolean = true,
     val modelFailoverEnabled: Boolean = true,
-    val cooldownSeconds: Long = 60
-)
+    val cooldownSeconds: Long = 60,
+    val autoSpeakResponses: Boolean = true,
+    val defaultAgentMode: String = Mode.DRY_RUN.id
+) {
+    companion object {
+        val DEFAULT_MODELS = listOf(
+            "gemini-3.8-flash",
+            "gemini-3.6-flash",
+            "gemini-3.5-flash-lite"
+        )
+    }
+}
 
-internal object ProviderConfigStore {
+/**
+ * Encrypted provider configuration and shared Android Keystore AES-256-GCM helper.
+ * Public visibility allows the Capacitor bridge plugin to store state encrypted at rest.
+ */
+object ProviderConfigStore {
     private const val PREFS = "jarvis_provider_config"
     private const val DATA = "encrypted_settings"
     private const val IV = "settings_iv"
@@ -41,16 +56,10 @@ internal object ProviderConfigStore {
         val ciphertext = prefs.getString(DATA, null)
         val iv = prefs.getString(IV, null)
         if (ciphertext != null && iv != null) {
-            val decoded = runCatching {
-                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                cipher.init(
-                    Cipher.DECRYPT_MODE,
-                    getOrCreateKey(),
-                    GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP))
-                )
-                String(cipher.doFinal(Base64.decode(ciphertext, Base64.NO_WRAP)), Charsets.UTF_8)
-            }.getOrNull()
-            if (decoded != null) return decode(decoded)
+            val decoded = decryptLocal(ciphertext, iv)
+            if (decoded != null) {
+                return runCatching { decodeJson(decoded) }.getOrElse { GeminiProviderSettings() }
+            }
         }
 
         // One-time migration from the original single-key foundation.
@@ -85,23 +94,21 @@ internal object ProviderConfigStore {
     }.getOrNull()
 
     fun save(context: Context, settings: GeminiProviderSettings) {
-        val json = encode(settings).toByteArray(Charsets.UTF_8)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
-        val encrypted = cipher.doFinal(json)
+        val json = encodeJson(settings)
+        val (encrypted, iv) = encryptLocal(json)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(DATA, Base64.encodeToString(encrypted, Base64.NO_WRAP))
-            .putString(IV, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+            .putString(DATA, encrypted)
+            .putString(IV, iv)
             .apply()
     }
 
-    private fun encode(settings: GeminiProviderSettings): String {
+    internal fun encodeJson(settings: GeminiProviderSettings): String {
         val keys = JSONArray()
         settings.keys.forEach { slot ->
             keys.put(
                 JSONObject()
                     .put("id", slot.id)
-                    .put("label", slot.label)
+                    .put("label", slot.label.trim().ifBlank { "Key" })
                     .put("secret", slot.secret)
                     .put("enabled", slot.enabled)
             )
@@ -115,19 +122,22 @@ internal object ProviderConfigStore {
             .put("keyFailoverEnabled", settings.keyFailoverEnabled)
             .put("modelFailoverEnabled", settings.modelFailoverEnabled)
             .put("cooldownSeconds", settings.cooldownSeconds.coerceIn(10, 86_400))
+            .put("autoSpeakResponses", settings.autoSpeakResponses)
+            .put("defaultAgentMode", Mode.of(settings.defaultAgentMode).id)
             .toString()
     }
 
-    private fun decode(raw: String): GeminiProviderSettings {
+    internal fun decodeJson(raw: String): GeminiProviderSettings {
         val root = JSONObject(raw)
         val keysJson = root.optJSONArray("keys") ?: JSONArray()
+        val seenSecrets = HashSet<String>()
         val keys = (0 until keysJson.length()).mapNotNull { index ->
             val item = keysJson.optJSONObject(index) ?: return@mapNotNull null
-            val secret = item.optString("secret")
-            if (secret.isBlank()) return@mapNotNull null
+            val secret = item.optString("secret").trim()
+            if (secret.isBlank() || !seenSecrets.add(secret)) return@mapNotNull null
             GeminiKeySlot(
                 id = item.optString("id").ifBlank { UUID.randomUUID().toString() },
-                label = item.optString("label").ifBlank { "Key ${index + 1}" },
+                label = item.optString("label").trim().ifBlank { "Key ${index + 1}" },
                 secret = secret,
                 enabled = item.optBoolean("enabled", true)
             )
@@ -137,15 +147,18 @@ internal object ProviderConfigStore {
             .map { modelsJson.optString(it).trim() }
             .filter { it.matches(Regex("[A-Za-z0-9._-]{2,100}")) }
             .distinct()
-            .ifEmpty { listOf("gemini-3.8-flash", "gemini-3.5-flash-lite") }
+            .ifEmpty { GeminiProviderSettings.DEFAULT_MODELS }
         val selected = root.optString("selectedModel").takeIf { it in models } ?: models.first()
+        val defaultMode = Mode.of(root.optString("defaultAgentMode", Mode.DRY_RUN.id)).id
         return GeminiProviderSettings(
             keys = keys,
             models = models,
             selectedModel = selected,
             keyFailoverEnabled = root.optBoolean("keyFailoverEnabled", true),
             modelFailoverEnabled = root.optBoolean("modelFailoverEnabled", true),
-            cooldownSeconds = root.optLong("cooldownSeconds", 60).coerceIn(10, 86_400)
+            cooldownSeconds = root.optLong("cooldownSeconds", 60).coerceIn(10, 86_400),
+            autoSpeakResponses = root.optBoolean("autoSpeakResponses", true),
+            defaultAgentMode = defaultMode
         )
     }
 

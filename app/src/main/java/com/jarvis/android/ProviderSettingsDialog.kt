@@ -1,28 +1,41 @@
 package com.jarvis.android
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.jarvis.android.actioncore.Mode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun ProviderSettingsDialog(
@@ -30,44 +43,97 @@ internal fun ProviderSettingsDialog(
     onDismiss: () -> Unit,
     onSave: (GeminiProviderSettings) -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     var keys by remember(initial) { mutableStateOf(initial.keys) }
     var modelsText by remember(initial) { mutableStateOf(initial.models.joinToString("\n")) }
     var selectedModel by remember(initial) { mutableStateOf(initial.selectedModel) }
     var keyFailover by remember(initial) { mutableStateOf(initial.keyFailoverEnabled) }
     var modelFailover by remember(initial) { mutableStateOf(initial.modelFailoverEnabled) }
+    var autoSpeak by remember(initial) { mutableStateOf(initial.autoSpeakResponses) }
+    var defaultMode by remember(initial) { mutableStateOf(Mode.of(initial.defaultAgentMode)) }
     var cooldown by remember(initial) { mutableStateOf(initial.cooldownSeconds.toString()) }
     var newKey by remember { mutableStateOf("") }
-    var keyLabel by remember { mutableStateOf("Key ${keys.size + 1}") }
-    var error by remember { mutableStateOf<String?>(null) }
+    var keyLabel by remember { mutableStateOf(nextKeyLabel(initial.keys)) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var isError by remember { mutableStateOf(false) }
+    var fetchingModels by remember { mutableStateOf(false) }
+
+    val parsedModels = modelsText.lines()
+        .map(String::trim)
+        .filter { it.matches(Regex("[A-Za-z0-9._-]{2,100}")) }
+        .distinct()
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = JarvisColors.Cyan,
+        unfocusedBorderColor = JarvisColors.Border,
+        focusedTextColor = JarvisColors.Text,
+        unfocusedTextColor = JarvisColors.Text,
+        focusedLabelColor = JarvisColors.Cyan,
+        unfocusedLabelColor = JarvisColors.Muted,
+        cursorColor = JarvisColors.Cyan
+    )
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Provider & failover settings") },
+        containerColor = JarvisColors.Panel,
+        title = {
+            Text(
+                "PROVIDER & FAILOVER ENGINE",
+                color = JarvisColors.Cyan,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.4.sp,
+                fontFamily = FontFamily.Monospace
+            )
+        },
         text = {
             Column(
-                modifier = Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .heightIn(max = 560.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("API KEY SLOTS — keys are encrypted on this device.")
-                if (keys.isEmpty()) Text("No keys added yet.")
+                Text(
+                    "API KEY SLOTS (AES-256-GCM KEYSTORE)",
+                    color = JarvisColors.Muted,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp
+                )
+                if (keys.isEmpty()) {
+                    Text("No API keys added yet.", color = JarvisColors.Muted, fontSize = 12.sp)
+                }
                 keys.forEach { slot ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(
                             checked = slot.enabled,
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = JarvisColors.Cyan,
+                                checkmarkColor = JarvisColors.Bg
+                            ),
                             onCheckedChange = { enabled ->
                                 keys = keys.map { if (it.id == slot.id) it.copy(enabled = enabled) else it }
                             }
                         )
-                        Text("${slot.label}  ••••${slot.secret.takeLast(4)}", modifier = Modifier.weight(1f))
-                        TextButton(onClick = { keys = keys.filterNot { it.id == slot.id } }) { Text("REMOVE") }
+                        Text(
+                            "${slot.label}  ••••${slot.secret.takeLast(4)}",
+                            color = JarvisColors.Text,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { keys = keys.filterNot { it.id == slot.id } }) {
+                            Text("REMOVE", color = JarvisColors.Crimson, fontSize = 11.sp)
+                        }
                     }
                 }
                 OutlinedTextField(
                     value = keyLabel,
-                    onValueChange = { keyLabel = it },
+                    onValueChange = { keyLabel = it.take(32) },
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("Key label") },
-                    singleLine = true
+                    singleLine = true,
+                    colors = fieldColors
                 )
                 OutlinedTextField(
                     value = newKey,
@@ -75,83 +141,228 @@ internal fun ProviderSettingsDialog(
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("New Gemini API key") },
                     visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true
+                    singleLine = true,
+                    colors = fieldColors
                 )
                 Button(
                     onClick = {
                         val value = newKey.trim()
-                        if (value.isNotEmpty()) {
-                            if (keys.size >= 12) error = "Maximum 12 key slots."
-                            else {
-                                keys = keys + GeminiKeySlot(label = keyLabel.ifBlank { "Key ${keys.size + 1}" }, secret = value)
+                        when {
+                            value.isEmpty() -> Unit
+                            keys.size >= 12 -> {
+                                isError = true
+                                status = "Maximum 12 key slots."
+                            }
+                            keys.any { it.secret == value } -> {
+                                isError = true
+                                status = "That API key is already saved."
+                            }
+                            else -> {
+                                val updated = keys + GeminiKeySlot(
+                                    label = keyLabel.trim().ifBlank { nextKeyLabel(keys) },
+                                    secret = value
+                                )
+                                keys = updated
                                 newKey = ""
-                                keyLabel = "Key ${keys.size + 1}"
-                                error = null
+                                keyLabel = nextKeyLabel(updated)
+                                isError = false
+                                status = "Key added to list. Tap SAVE SETTINGS to encrypt."
                             }
                         }
                     },
                     enabled = newKey.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("ADD KEY") }
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = JarvisColors.Cyan,
+                        contentColor = JarvisColors.Bg
+                    )
+                ) { Text("ADD KEY", fontWeight = FontWeight.Bold) }
 
-                Text("MODEL PRIORITY — first model is preferred. Put fallback models below it.")
+                Text(
+                    "MODEL PRIORITY & LIVE CATALOG",
+                    color = JarvisColors.Muted,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp
+                )
+                OutlinedButton(
+                    onClick = {
+                        val activeKey = keys.firstOrNull { it.enabled && it.secret.isNotBlank() }?.secret
+                        if (activeKey.isNullOrBlank()) {
+                            isError = true
+                            status = "Add and enable an API key first."
+                            return@OutlinedButton
+                        }
+                        fetchingModels = true
+                        isError = false
+                        status = "Fetching available Gemini models…"
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching { GeminiFailoverGateway.fetchAvailableModels(activeKey) }
+                            }
+                            fetchingModels = false
+                            result.onSuccess { live ->
+                                if (live.isEmpty()) {
+                                    isError = true
+                                    status = "No generateContent Gemini models returned."
+                                } else {
+                                    modelsText = live.joinToString("\n")
+                                    if (selectedModel !in live) selectedModel = live.first()
+                                    isError = false
+                                    status = "Loaded ${live.size} live Gemini model(s)."
+                                }
+                            }.onFailure { err ->
+                                isError = true
+                                status = err.message ?: "Failed to fetch models."
+                            }
+                        }
+                    },
+                    enabled = !fetchingModels,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (fetchingModels) "FETCHING…" else "FETCH LIVE GEMINI MODELS", color = JarvisColors.Cyan)
+                }
+
                 OutlinedTextField(
                     value = modelsText,
                     onValueChange = { modelsText = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("One Gemini model ID per line") },
-                    minLines = 3
+                    label = { Text("Fallback model IDs (one per line)") },
+                    minLines = 3,
+                    colors = fieldColors
                 )
+                if (parsedModels.isNotEmpty()) {
+                    Text("Tap preferred model:", color = JarvisColors.Muted, fontSize = 10.sp)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        parsedModels.forEach { model ->
+                            QuickChip(
+                                text = model,
+                                active = selectedModel == model,
+                                onClick = { selectedModel = model }
+                            )
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = selectedModel,
                     onValueChange = { selectedModel = it.trim() },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Preferred model ID") },
-                    singleLine = true
+                    label = { Text("Preferred model ID (tried first)") },
+                    singleLine = true,
+                    colors = fieldColors
+                )
+
+                Text(
+                    "ROUTING & ASSISTANT BEHAVIOR",
+                    color = JarvisColors.Muted,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = keyFailover, onCheckedChange = { keyFailover = it })
-                    Text("Automatically switch API keys")
+                    Checkbox(
+                        checked = keyFailover,
+                        colors = CheckboxDefaults.colors(checkedColor = JarvisColors.Cyan, checkmarkColor = JarvisColors.Bg),
+                        onCheckedChange = { keyFailover = it }
+                    )
+                    Text("Auto-rotate API keys on 401/403/429", color = JarvisColors.Text, fontSize = 12.sp)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = modelFailover, onCheckedChange = { modelFailover = it })
-                    Text("Automatically switch Gemini models")
+                    Checkbox(
+                        checked = modelFailover,
+                        colors = CheckboxDefaults.colors(checkedColor = JarvisColors.Cyan, checkmarkColor = JarvisColors.Bg),
+                        onCheckedChange = { modelFailover = it }
+                    )
+                    Text("Auto-fallback models on 404/5xx", color = JarvisColors.Text, fontSize = 12.sp)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = autoSpeak,
+                        colors = CheckboxDefaults.colors(checkedColor = JarvisColors.Cyan, checkmarkColor = JarvisColors.Bg),
+                        onCheckedChange = { autoSpeak = it }
+                    )
+                    Text("Auto-speak streaming responses (TTS)", color = JarvisColors.Text, fontSize = 12.sp)
+                }
+                Text("Default agent mode:", color = JarvisColors.Muted, fontSize = 10.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(Mode.DRY_RUN, Mode.GUIDE, Mode.ACT).forEach { mode ->
+                        QuickChip(
+                            text = mode.title.uppercase(),
+                            active = defaultMode == mode,
+                            accent = if (mode == Mode.ACT) JarvisColors.Emerald else JarvisColors.Cyan,
+                            onClick = { defaultMode = mode }
+                        )
+                    }
                 }
                 OutlinedTextField(
                     value = cooldown,
                     onValueChange = { cooldown = it.filter(Char::isDigit).take(5) },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Key cooldown after quota/rate error (seconds)") },
-                    singleLine = true
+                    label = { Text("429 cooldown per key+model (10–86400s)") },
+                    singleLine = true,
+                    colors = fieldColors
                 )
-                error?.let { Text(it) }
+                val cooldowns = JarvisRuntime.gateway.activeCooldownCount()
+                if (cooldowns > 0) {
+                    OutlinedButton(
+                        onClick = {
+                            JarvisRuntime.gateway.clearCooldowns()
+                            isError = false
+                            status = "Cleared $cooldowns active cooldown timer(s)."
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("CLEAR $cooldowns ACTIVE COOLDOWN(S)", color = JarvisColors.Amber, fontSize = 11.sp)
+                    }
+                }
+                status?.let {
+                    Text(
+                        it,
+                        color = if (isError) JarvisColors.Crimson else JarvisColors.Emerald,
+                        fontSize = 11.sp
+                    )
+                }
             }
         },
         confirmButton = {
             TextButton(onClick = {
-                val models = modelsText.lines().map(String::trim)
-                    .filter { it.matches(Regex("[A-Za-z0-9._-]{2,100}")) }.distinct()
-                if (models.isEmpty()) {
-                    error = "Enter at least one valid model ID."
+                if (parsedModels.isEmpty()) {
+                    isError = true
+                    status = "Enter at least one valid model ID."
                     return@TextButton
                 }
-                if (selectedModel !in models) {
-                    error = "Preferred model must appear in the model priority list."
+                if (selectedModel !in parsedModels) {
+                    isError = true
+                    status = "Preferred model must appear in the model priority list."
                     return@TextButton
                 }
                 val seconds = cooldown.toLongOrNull()?.coerceIn(10, 86_400) ?: 60L
                 onSave(
                     GeminiProviderSettings(
                         keys = keys,
-                        models = models,
+                        models = parsedModels,
                         selectedModel = selectedModel,
                         keyFailoverEnabled = keyFailover,
                         modelFailoverEnabled = modelFailover,
-                        cooldownSeconds = seconds
+                        cooldownSeconds = seconds,
+                        autoSpeakResponses = autoSpeak,
+                        defaultAgentMode = defaultMode.id
                     )
                 )
-            }) { Text("SAVE SETTINGS") }
+            }) { Text("SAVE SETTINGS", color = JarvisColors.Cyan, fontWeight = FontWeight.Bold) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("CANCEL") } }
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("CANCEL", color = JarvisColors.Muted) }
+        }
     )
+}
+
+private fun nextKeyLabel(existing: List<GeminiKeySlot>): String {
+    val used = existing.map { it.label }.toSet()
+    var index = 1
+    while ("Key $index" in used) index++
+    return "Key $index"
 }

@@ -1,30 +1,33 @@
 package com.jarvis.android
 
 import android.Manifest
-import android.view.View
-import android.widget.FrameLayout
-import android.content.Intent
+import android.accessibilityservice.AccessibilityService
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.IntentFilter
-import android.os.Build
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
-import android.provider.Settings
-import androidx.compose.ui.platform.ComposeView
-import com.getcapacitor.BridgeActivity
-import com.jarvis.capacitor.JarvisBridgePlugin
+import android.widget.FrameLayout
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,32 +35,53 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.getcapacitor.BridgeActivity
+import com.jarvis.android.actioncore.Mode
+import com.jarvis.capacitor.JarvisBridgePlugin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -65,15 +89,13 @@ import java.util.Locale
 
 class MainActivity : BridgeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Capacitor owns the WebView bridge; native Kotlin/Compose remains the
-        // primary HUD and privileged Android functionality stays in native code.
+        // Capacitor owns the WebView bridge; native Kotlin/Compose powers the
+        // primary HUD and all privileged Android services stay in native code.
         registerPlugin(JarvisBridgePlugin::class.java)
         super.onCreate(savedInstanceState)
 
         val host = findViewById<FrameLayout>(android.R.id.content)
         val webRuntime = host.getChildAt(0)
-        // Keep the Capacitor WebView attached and running beneath the native HUD
-        // so registered JS plugins and the bundled web runtime remain available.
         webRuntime?.alpha = 0.01f
 
         val nativeHud = ComposeView(this).apply {
@@ -91,40 +113,215 @@ class MainActivity : BridgeActivity() {
     }
 }
 
-private val HudBackground = Color(0xFF050B13)
-private val HudPanel = Color(0xFF101D2B)
-private val HudCyan = Color(0xFF36D9F5)
-private val HudText = Color(0xFFE8F7FF)
-private val HudMuted = Color(0xFF91A9B8)
+private enum class HudTab(val label: String, val icon: String) {
+    HUD("HUD", "◉"),
+    AGENT("AGENT", "⚡"),
+    SETUP("SETUP", "🛡"),
+    MEMORY("MEMORY", "▤")
+}
 
 @Composable
 private fun JarvisApp() {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
-    val gateway = remember { GeminiFailoverGateway() }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+
+    var activeTab by remember { mutableStateOf(HudTab.HUD) }
     var settings by remember { mutableStateOf(ProviderConfigStore.load(context)) }
     var history by remember { mutableStateOf(ConversationHistoryStore.load(context)) }
+    var capabilities by remember { mutableStateOf(PermissionDiagnostics.inspect(context, settings)) }
+    var selectedMode by remember { mutableStateOf(Mode.of(settings.defaultAgentMode)) }
+
     var prompt by remember { mutableStateOf("") }
-    var answer by remember { mutableStateOf("Systems online. Configure Gemini keys to enable cloud intelligence.") }
-    var routeStatus by remember { mutableStateOf("LOCAL SHELL READY") }
+    var answer by remember {
+        mutableStateOf("Systems initialized. Add a Gemini API key in Settings, then check the Setup tab to enable voice, overlay, and screen automation.")
+    }
+    var routeStatus by remember { mutableStateOf("LOCAL CORE READY") }
     var busy by remember { mutableStateOf(false) }
     var listening by remember { mutableStateOf(false) }
     var voiceStatus by remember { mutableStateOf("VOICE STANDBY") }
     var showSettings by remember { mutableStateOf(false) }
+    var showClearConfirm by remember { mutableStateOf(false) }
+    var memoryQuery by remember { mutableStateOf("") }
     var recognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
     var speechOutput by remember { mutableStateOf<TextToSpeech?>(null) }
     var ttsReady by remember { mutableStateOf(false) }
-    var accessibilityEnabled by remember { mutableStateOf(JarvisAccessibilityService.isEnabled(context)) }
-    var deviceControlStatus by remember { mutableStateOf("ACCESSIBILITY CONTROLS DISABLED") }
-    var wakeWordEnabled by remember { mutableStateOf(JarvisWakeWordService.isRunning) }
-    var wakeWordStatus by remember { mutableStateOf("WAKE WORD STANDBY") }
 
+    val agentState by JarvisRuntime.agentState.collectAsState()
+    val pendingConfirm by JarvisRuntime.pendingConfirmation.collectAsState()
+    val wakeRunning by JarvisRuntime.wakeWordRunning.collectAsState()
+    val wakeStatus by JarvisRuntime.wakeWordStatus.collectAsState()
+    val overlayRunning by JarvisRuntime.overlayRunning.collectAsState()
+    val a11yConnected by JarvisRuntime.accessibilityConnected.collectAsState()
+
+    fun refreshCapabilities() {
+        capabilities = PermissionDiagnostics.inspect(context, settings)
+    }
+
+    // Re-check all permissions and Android service states whenever the user returns to JARVIS.
+    DisposableEffect(lifecycleOwner, settings) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refreshCapabilities()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Refresh when Accessibility connects/disconnects live.
+    DisposableEffect(a11yConnected) {
+        refreshCapabilities()
+        onDispose { }
+    }
+
+    val settingsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { refreshCapabilities() }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        refreshCapabilities()
+        voiceStatus = if (granted) "NOTIFICATIONS ENABLED" else "NOTIFICATIONS DENIED"
+    }
+
+    fun requestNotificationsIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    val wakeMicPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        refreshCapabilities()
+        if (granted) {
+            requestNotificationsIfNeeded()
+            ContextCompat.startForegroundService(
+                context,
+                Intent(context, JarvisWakeWordService::class.java).apply { action = JarvisWakeWordService.ACTION_START }
+            )
+        } else {
+            JarvisRuntime.setWakeWordState(false, "MIC PERMISSION DENIED")
+        }
+    }
+
+    fun toggleWakeWord() {
+        if (wakeRunning || JarvisWakeWordService.isRunning) {
+            context.stopService(Intent(context, JarvisWakeWordService::class.java))
+        } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            requestNotificationsIfNeeded()
+            ContextCompat.startForegroundService(
+                context,
+                Intent(context, JarvisWakeWordService::class.java).apply { action = JarvisWakeWordService.ACTION_START }
+            )
+        } else {
+            wakeMicPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    fun toggleOverlay() {
+        if (overlayRunning) {
+            context.stopService(Intent(context, JarvisOverlayService::class.java))
+        } else if (Settings.canDrawOverlays(context)) {
+            context.startService(
+                Intent(context, JarvisOverlayService::class.java).apply { action = JarvisOverlayService.ACTION_START }
+            )
+        } else {
+            settingsLauncher.launch(PermissionDiagnostics.overlayIntent(context))
+        }
+    }
+
+    fun submitQuery(rawText: String = prompt) {
+        val request = rawText.trim()
+        if (request.isEmpty() || busy) return
+        if (settings.keys.none { it.enabled && it.secret.isNotBlank() }) {
+            answer = "No enabled Gemini API key found. Tap Settings to add your key."
+            routeStatus = "API KEY REQUIRED"
+            showSettings = true
+            return
+        }
+        busy = true
+        routeStatus = "ROUTING REQUEST…"
+        answer = ""
+        val speechBuffer = StringBuilder()
+        val systemInstruction = "You are JARVIS, a crisp, helpful Android voice and screen assistant. " +
+            "Give clear, direct answers suitable for speech output when concise."
+        val messages = buildList {
+            history.takeLast(10).forEach { turn ->
+                add(
+                    GeminiMessage(
+                        role = if (turn.role == "assistant") "model" else "user",
+                        text = turn.text.take(2500)
+                    )
+                )
+            }
+            add(GeminiMessage(role = "user", text = request))
+        }
+        val shouldAutoSpeak = settings.autoSpeakResponses
+
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    JarvisRuntime.gateway.askStreamingConversation(
+                        settings = settings,
+                        systemInstruction = systemInstruction,
+                        messages = messages,
+                        onRoute = { route ->
+                            mainHandler.post {
+                                answer = ""
+                                speechBuffer.setLength(0)
+                                speechOutput?.stop()
+                                routeStatus = route.uppercase(Locale.ROOT)
+                            }
+                        },
+                        onText = { delta ->
+                            mainHandler.post {
+                                answer += delta
+                                if (shouldAutoSpeak && ttsReady) {
+                                    speechBuffer.append(delta)
+                                    drainSpeechChunks(speechBuffer, speechOutput) {
+                                        voiceStatus = "SPEAKING LIVE RESPONSE"
+                                    }
+                                }
+                            }
+                        }
+                    )
+                }
+                if (shouldAutoSpeak && ttsReady) {
+                    val remaining = speechBuffer.toString().trim()
+                    if (remaining.isNotBlank()) {
+                        speechOutput?.speak(remaining, TextToSpeech.QUEUE_ADD, null, "jarvis-final")
+                        voiceStatus = "SPEAKING LIVE RESPONSE"
+                    }
+                }
+                answer = result.text
+                history = (history + listOf(
+                    JarvisChatTurn("user", request),
+                    JarvisChatTurn("assistant", result.text)
+                )).takeLast(40)
+                ConversationHistoryStore.save(context, history)
+                routeStatus = "${result.model} • ${result.keyLabel} • ${result.attempts} try"
+            } catch (error: Exception) {
+                answer = error.message ?: "Request failed."
+                routeStatus = "REQUEST FAILED"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    // Initialize push-to-talk SpeechRecognizer and thread-safe TextToSpeech.
     DisposableEffect(context) {
         if (SpeechRecognizer.isRecognitionAvailable(context)) {
             val speech = SpeechRecognizer.createSpeechRecognizer(context)
             speech.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) { listening = true; voiceStatus = "LISTENING" }
-                override fun onBeginningOfSpeech() { voiceStatus = "HEARING INPUT" }
+                override fun onReadyForSpeech(params: Bundle?) { listening = true; voiceStatus = "LISTENING…" }
+                override fun onBeginningOfSpeech() { voiceStatus = "HEARING VOICE" }
                 override fun onRmsChanged(rmsdB: Float) = Unit
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
                 override fun onEndOfSpeech() { listening = false; voiceStatus = "PROCESSING SPEECH" }
@@ -133,8 +330,9 @@ private fun JarvisApp() {
                     voiceStatus = when (error) {
                         SpeechRecognizer.ERROR_NO_MATCH -> "NO SPEECH MATCH — TRY AGAIN"
                         SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "NO SPEECH DETECTED"
-                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "MICROPHONE PERMISSION REQUIRED"
-                        else -> "VOICE INPUT ERROR ($error)"
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "MIC PERMISSION REQUIRED"
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "MIC BUSY — STOP HEY JARVIS FIRST"
+                        else -> "VOICE ERROR ($error)"
                     }
                 }
                 override fun onResults(results: Bundle?) {
@@ -142,15 +340,24 @@ private fun JarvisApp() {
                     val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
                     if (!spoken.isNullOrBlank()) {
                         val commandResult = JarvisAppCommandRouter.execute(context, spoken)
-                        if (commandResult.status != "VOICE COMMAND NOT RECOGNIZED") {
+                        if (commandResult.recognized) {
+                            prompt = spoken
                             answer = commandResult.message
                             routeStatus = commandResult.status
-                            voiceStatus = if (commandResult.launched) "VOICE COMMAND EXECUTED" else "VOICE COMMAND ROUTED"
+                            voiceStatus = if (commandResult.launched) "COMMAND EXECUTED" else "COMMAND ROUTED"
+                            if (settings.autoSpeakResponses && ttsReady) {
+                                speechOutput?.speak(commandResult.message, TextToSpeech.QUEUE_FLUSH, null, "jarvis-cmd")
+                            }
                         } else {
                             prompt = spoken
-                            voiceStatus = "VOICE INPUT CAPTURED"
+                            voiceStatus = "VOICE CAPTURED"
+                            if (settings.keys.any { it.enabled && it.secret.isNotBlank() }) {
+                                submitQuery(spoken)
+                            }
                         }
-                    } else voiceStatus = "NO SPEECH RESULT"
+                    } else {
+                        voiceStatus = "NO SPEECH RESULT"
+                    }
                 }
                 override fun onPartialResults(partialResults: Bundle?) {
                     val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
@@ -160,12 +367,14 @@ private fun JarvisApp() {
             })
             recognizer = speech
         } else {
-            voiceStatus = "NO SPEECH RECOGNITION SERVICE"
+            voiceStatus = "SPEECH ENGINE UNAVAILABLE"
         }
 
         val tts = TextToSpeech(context) { status ->
-            ttsReady = status == TextToSpeech.SUCCESS
-            if (status != TextToSpeech.SUCCESS) voiceStatus = "TEXT-TO-SPEECH UNAVAILABLE"
+            mainHandler.post {
+                ttsReady = status == TextToSpeech.SUCCESS
+                if (status != TextToSpeech.SUCCESS) voiceStatus = "TTS UNAVAILABLE"
+            }
         }
         speechOutput = tts
 
@@ -178,397 +387,783 @@ private fun JarvisApp() {
         }
     }
 
-    val accessibilitySettingsLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) {
-        accessibilityEnabled = JarvisAccessibilityService.isEnabled(context)
-        deviceControlStatus = if (accessibilityEnabled) "ACCESSIBILITY CONTROLS ENABLED" else "ACCESSIBILITY CONTROLS DISABLED"
-    }
-
-    val wakeMicPermission = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            ContextCompat.startForegroundService(context, Intent(context, JarvisWakeWordService::class.java).apply { action = JarvisWakeWordService.ACTION_START })
-            wakeWordEnabled = true
-            wakeWordStatus = "LISTENING FOR HEY JARVIS"
-        } else wakeWordStatus = "MICROPHONE PERMISSION DENIED"
-    }
-
+    // Receive wake-word broadcasts while HUD is open.
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(receiverContext: Context?, intent: Intent?) {
                 val received = intent ?: return
-                when (received.action) {
-                    JarvisWakeWordService.ACTION_COMMAND -> {
-                        val command = received.getStringExtra(JarvisWakeWordService.EXTRA_COMMAND).orEmpty()
-                        if (command.isNotBlank()) {
-                            prompt = command
-                            val message = received.getStringExtra(JarvisWakeWordService.EXTRA_MESSAGE)
-                                ?: "Command received by JARVIS."
-                            val status = received.getStringExtra(JarvisWakeWordService.EXTRA_STATUS)
-                                ?: "COMMAND RECEIVED"
-                            val launched = received.getBooleanExtra(JarvisWakeWordService.EXTRA_LAUNCHED, false)
-                            answer = message
-                            routeStatus = status
-                            wakeWordStatus = if (launched) "COMMAND EXECUTED" else "COMMAND RECEIVED"
-                        }
-                    }
-                    JarvisActionDevice.ACTION_AGENT_EVENT -> {
-                        val message = received.getStringExtra(JarvisActionDevice.EXTRA_AGENT_MESSAGE).orEmpty()
-                        if (message.isNotBlank()) {
-                            answer = message
-                            routeStatus = "ACTION ANDROID AGENT"
-                        }
+                if (received.action == JarvisWakeWordService.ACTION_COMMAND) {
+                    val cmd = received.getStringExtra(JarvisWakeWordService.EXTRA_COMMAND).orEmpty()
+                    if (cmd.isNotBlank()) {
+                        prompt = cmd
+                        answer = received.getStringExtra(JarvisWakeWordService.EXTRA_MESSAGE)
+                            ?: "Command received."
+                        routeStatus = received.getStringExtra(JarvisWakeWordService.EXTRA_STATUS)
+                            ?: "COMMAND RECEIVED"
                     }
                 }
             }
         }
-        val filter = IntentFilter().apply {
-            addAction(JarvisWakeWordService.ACTION_COMMAND)
-            addAction(JarvisActionDevice.ACTION_AGENT_EVENT)
-        }
-        if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        else {
+        val filter = IntentFilter(JarvisWakeWordService.ACTION_COMMAND)
+        if (Build.VERSION.SDK_INT >= 33) {
+            context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
             @Suppress("DEPRECATION")
             context.registerReceiver(receiver, filter)
         }
         onDispose { runCatching { context.unregisterReceiver(receiver) } }
     }
 
-    fun toggleWakeWord() {
-        if (wakeWordEnabled) {
-            context.stopService(Intent(context, JarvisWakeWordService::class.java))
-            wakeWordEnabled = false
-            wakeWordStatus = "WAKE WORD LISTENING STOPPED"
-        } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            ContextCompat.startForegroundService(context, Intent(context, JarvisWakeWordService::class.java).apply { action = JarvisWakeWordService.ACTION_START })
-            wakeWordEnabled = true
-            wakeWordStatus = "LISTENING FOR HEY JARVIS"
-        } else wakeMicPermission.launch(Manifest.permission.RECORD_AUDIO)
+    fun launchSpeechRecognizer() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to JARVIS")
+        }
+        runCatching { recognizer?.startListening(intent) }
+            .onFailure { voiceStatus = "COULD NOT START MIC" }
     }
 
     val micPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) {
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to JARVIS")
-            }
-            runCatching { recognizer?.startListening(intent) }
-                .onFailure { voiceStatus = "COULD NOT START SPEECH RECOGNITION" }
-        } else voiceStatus = "MICROPHONE PERMISSION DENIED"
+        refreshCapabilities()
+        if (granted) launchSpeechRecognizer() else voiceStatus = "MIC PERMISSION DENIED"
     }
 
-    fun startListening() {
+    fun toggleListening() {
         if (listening) {
             recognizer?.stopListening()
             listening = false
             return
         }
         if (recognizer == null) {
-            voiceStatus = "SPEECH RECOGNITION NOT AVAILABLE ON THIS DEVICE"
+            voiceStatus = "NO SPEECH ENGINE"
             return
         }
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to JARVIS")
-            }
-            runCatching { recognizer?.startListening(intent) }
-                .onFailure { voiceStatus = "COULD NOT START SPEECH RECOGNITION" }
+            launchSpeechRecognizer()
         } else {
             micPermission.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
-    MaterialTheme(colorScheme = darkColorScheme(
-        primary = HudCyan,
-        background = HudBackground,
-        surface = HudPanel,
-        onBackground = HudText,
-        onSurface = HudText
-    )) {
-        Surface(modifier = Modifier.fillMaxSize(), color = HudBackground) {
-            Column(
-                modifier = Modifier.fillMaxSize().imePadding()
-                    .verticalScroll(rememberScrollState()).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column {
-                        Text("J.A.R.V.I.S.", color = HudCyan, fontSize = 27.sp, fontWeight = FontWeight.Bold)
-                        Text("ANDROID INTELLIGENCE SYSTEM", color = HudMuted, fontSize = 10.sp, letterSpacing = 2.sp)
-                    }
-                    Text("● ONLINE", color = Color(0xFF68E6A5), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
+    val orbState = when {
+        pendingConfirm != null -> OrbState.CONFIRM
+        agentState.running -> OrbState.ACTING
+        busy -> OrbState.THINKING
+        listening || wakeRunning -> OrbState.LISTENING
+        !capabilities.networkOnline -> OrbState.OFFLINE
+        else -> OrbState.STANDBY
+    }
 
-                Column(
-                    modifier = Modifier.fillMaxWidth().background(HudPanel, RoundedCornerShape(18.dp)).padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("CORE STATUS", color = HudCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Text("${settings.keys.count { it.enabled }} ENABLED KEY(S) / ${settings.keys.size} STORED", color = HudText, fontSize = 13.sp)
-                    Text("Preferred model: ${settings.selectedModel}", color = HudText, fontSize = 12.sp)
-                    Text("Key failover: ${if (settings.keyFailoverEnabled) "ON" else "OFF"} • Model failover: ${if (settings.modelFailoverEnabled) "ON" else "OFF"}", color = HudMuted, fontSize = 11.sp)
-                    Text("Build 0.8.0 • Capacitor bridge + live Gemini stream + Action agent", color = HudMuted, fontSize = 11.sp)
-                    Button(
-                        onClick = { showSettings = true },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = HudCyan, contentColor = HudBackground)
-                    ) { Text("PROVIDER & FAILOVER SETTINGS") }
-                }
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = JarvisColors.Cyan,
+        unfocusedBorderColor = JarvisColors.Border,
+        focusedTextColor = JarvisColors.Text,
+        unfocusedTextColor = JarvisColors.Text,
+        focusedLabelColor = JarvisColors.Cyan,
+        unfocusedLabelColor = JarvisColors.Muted,
+        cursorColor = JarvisColors.Cyan
+    )
 
-
-                Column(
-                    modifier = Modifier.fillMaxWidth().background(HudPanel, RoundedCornerShape(18.dp)).padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("HEY JARVIS • VOICE CONTROL", color = HudCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Text("Optional foreground microphone service. Say “Hey JARVIS”, then “Open YouTube” or another installed app name. Android displays an ongoing notification while listening.", color = HudMuted, fontSize = 11.sp)
-                    Text(wakeWordStatus, color = if (wakeWordEnabled) Color(0xFF68E6A5) else HudMuted, fontSize = 10.sp)
-                    Button(onClick = { toggleWakeWord() }, modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = if (wakeWordEnabled) Color(0xFFFF7043) else HudCyan, contentColor = HudBackground)
-                    ) { Text(if (wakeWordEnabled) "STOP HEY JARVIS LISTENING" else "ENABLE HEY JARVIS") }
-                }
-
-                Column(
-                    modifier = Modifier.fillMaxWidth().background(HudPanel, RoundedCornerShape(18.dp)).padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("DEVICE NAVIGATION", color = HudCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Text("Action Android screen agent: visible app text/labels are sent to Gemini only when you start a task; it can tap, type and scroll. To automate another app, leave that app visible and say “Hey JARVIS” with your task. Password values are never read. Sensitive actions fail closed until an explicit confirmation UI is available.", color = HudMuted, fontSize = 11.sp)
-                    Text(deviceControlStatus, color = if (accessibilityEnabled) Color(0xFF68E6A5) else HudMuted, fontSize = 10.sp)
-                    Button(
-                        onClick = { accessibilitySettingsLauncher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = HudCyan, contentColor = HudBackground)
-                    ) { Text(if (accessibilityEnabled) "REVIEW ACCESSIBILITY SETTINGS" else "ENABLE NAVIGATION SERVICE") }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        Button(
-                            onClick = { deviceControlStatus = if (JarvisAccessibilityService.perform(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)) "BACK ACTION SENT" else "SERVICE NOT ACTIVE" },
-                            enabled = accessibilityEnabled, modifier = Modifier.weight(1f)
-                        ) { Text("BACK") }
-                        Button(
-                            onClick = { deviceControlStatus = if (JarvisAccessibilityService.perform(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME)) "HOME ACTION SENT" else "SERVICE NOT ACTIVE" },
-                            enabled = accessibilityEnabled, modifier = Modifier.weight(1f)
-                        ) { Text("HOME") }
-                        Button(
-                            onClick = { deviceControlStatus = if (JarvisAccessibilityService.perform(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)) "NOTIFICATIONS OPENED" else "SERVICE NOT ACTIVE" },
-                            enabled = accessibilityEnabled, modifier = Modifier.weight(1f)
-                        ) { Text("NOTIFY") }
-                    }
-                    Button(
-                        onClick = {
-                            val task = prompt.trim()
-                            deviceControlStatus = when {
-                                !accessibilityEnabled -> "ENABLE SCREEN AUTOMATION FIRST"
-                                task.isBlank() -> "ENTER A SCREEN TASK IN THE COMMAND BOX BELOW"
-                                JarvisActionAgent.start(context, task, com.jarvis.android.actioncore.Mode.DRY_RUN) ->
-                                    "DRY-RUN PLAN STARTED • NO ACTIONS WILL BE PERFORMED"
-                                else -> "AGENT COULD NOT START • CHECK GEMINI KEYS"
-                            }
-                        },
-                        enabled = accessibilityEnabled,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = HudPanel, contentColor = HudCyan)
-                    ) { Text("PLAN CURRENT SCREEN TASK") }
-                    Button(
-                        onClick = {
-                            val task = prompt.trim()
-                            deviceControlStatus = when {
-                                !accessibilityEnabled -> "ENABLE SCREEN AUTOMATION FIRST"
-                                task.isBlank() -> "ENTER A SCREEN TASK IN THE COMMAND BOX BELOW"
-                                JarvisActionAgent.start(context, task, com.jarvis.android.actioncore.Mode.ACT) ->
-                                    "ACTION AGENT RUNNING • HIGH-RISK OPERATIONS BLOCKED"
-                                else -> "AGENT COULD NOT START • CHECK GEMINI KEYS"
-                            }
-                        },
-                        enabled = accessibilityEnabled,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = HudCyan, contentColor = HudBackground)
-                    ) { Text("RUN SAFE SCREEN TASK") }
-                    Button(
-                        onClick = {
-                            JarvisActionAgent.stop()
-                            deviceControlStatus = "STOP REQUEST SENT TO ACTION AGENT"
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7A2635), contentColor = HudText)
-                    ) { Text("STOP / EMERGENCY HALT") }
-                }
-
-                Column(
-                    modifier = Modifier.fillMaxWidth().background(HudPanel, RoundedCornerShape(18.dp)).padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text("COMMAND INTERFACE", color = HudCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    OutlinedTextField(
-                        value = prompt,
-                        onValueChange = { prompt = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Ask JARVIS") },
-                        placeholder = { Text("Speak or type a question…") },
-                        minLines = 2
+    MaterialTheme(
+        colorScheme = darkColorScheme(
+            primary = JarvisColors.Cyan,
+            background = JarvisColors.Bg,
+            surface = JarvisColors.Panel,
+            onBackground = JarvisColors.Text,
+            onSurface = JarvisColors.Text
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0xFF071322), JarvisColors.Bg, JarvisColors.BgDeep)
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        Button(
-                            onClick = { startListening() },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (listening) Color(0xFFFF7043) else HudPanel,
-                                contentColor = HudCyan
-                            )
-                        ) { Text(if (listening) "STOP LISTENING" else "🎙 TALK TO JARVIS") }
-                        Button(
-                            onClick = {
-                                val spoken = answer
-                                if (ttsReady && spoken.isNotBlank()) {
-                                    speechOutput?.speak(spoken, TextToSpeech.QUEUE_FLUSH, null, "jarvis-answer")
-                                    voiceStatus = "SPEAKING RESPONSE"
-                                } else voiceStatus = "SPEECH OUTPUT NOT READY"
+                )
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Top Telemetry Header
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "J.A.R.V.I.S.",
+                            color = JarvisColors.Cyan,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 3.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        Text(
+                            text = "FREEFALL-CLASS ANDROID AGENT • v0.9.0",
+                            color = JarvisColors.Muted,
+                            fontSize = 9.sp,
+                            letterSpacing = 1.4.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StatusPill(
+                            text = when {
+                                !capabilities.networkOnline -> "OFFLINE"
+                                capabilities.enabledKeyCount == 0 -> "NO KEY"
+                                else -> "ONLINE"
                             },
-                            enabled = ttsReady && answer.isNotBlank(),
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = HudCyan, contentColor = HudBackground)
-                        ) { Text("🔊 SPEAK") }
-                    }
-                    Text(voiceStatus, color = HudMuted, fontSize = 10.sp)
-                    Button(
-                        onClick = {
-                            val request = prompt.trim()
-                            if (request.isNotEmpty() && !busy) {
-                                busy = true
-                                routeStatus = "ROUTING REQUEST…"
-                                answer = "Checking configured keys and model priority…"
-                                scope.launch {
-                                    try {
-                                        val contextualPrompt = buildString {
-                                            append("You are JARVIS, a helpful Android assistant. Use recent conversation context when relevant.\n\n")
-                                            history.takeLast(8).forEach { turn ->
-                                                append(if (turn.role == "user") "User: " else "JARVIS: ")
-                                                append(turn.text.take(2500))
-                                                append("\n")
-                                            }
-                                            append("User: ")
-                                            append(request)
-                                        }
-                                        val speechBuffer = StringBuilder()
-                                        val mainHandler = Handler(Looper.getMainLooper())
-                                        val result = withContext(Dispatchers.IO) {
-                                            gateway.askStreaming(
-                                                settings,
-                                                contextualPrompt,
-                                                onRoute = { route ->
-                                                    mainHandler.post {
-                                                        // A failed route may have emitted partial text. Start clean on failover.
-                                                        answer = ""
-                                                        speechBuffer.setLength(0)
-                                                        speechOutput?.stop()
-                                                        routeStatus = route.uppercase()
-                                                    }
-                                                },
-                                                onText = { delta ->
-                                                    mainHandler.post {
-                                                        answer += delta
-                                                        speechBuffer.append(delta)
-                                                        var drain = true
-                                                        while (drain) {
-                                                            val buffered = speechBuffer.toString()
-                                                            val words = Regex("\\S+").findAll(buffered).toList()
-                                                            if (words.size >= 10) {
-                                                                val end = words[9].range.last
-                                                                if (end < buffered.lastIndex && buffered[end + 1].isWhitespace()) {
-                                                                    val chunk = buffered.substring(0, end + 1).trim()
-                                                                    speechBuffer.delete(0, end + 1)
-                                                                    if (ttsReady && chunk.isNotBlank()) {
-                                                                        speechOutput?.speak(chunk, TextToSpeech.QUEUE_ADD, null, "jarvis-stream")
-                                                                        voiceStatus = "SPEAKING LIVE RESPONSE"
-                                                                    }
-                                                                } else drain = false
-                                                            } else {
-                                                                val trimmed = buffered.trimEnd()
-                                                                if (trimmed.endsWith(".") || trimmed.endsWith("!") || trimmed.endsWith("?")) {
-                                                                    speechBuffer.setLength(0)
-                                                                    if (ttsReady && trimmed.isNotBlank()) {
-                                                                        speechOutput?.speak(trimmed, TextToSpeech.QUEUE_ADD, null, "jarvis-stream")
-                                                                        voiceStatus = "SPEAKING LIVE RESPONSE"
-                                                                    }
-                                                                }
-                                                                drain = false
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            )
-                                        }
-                                        val finalSpeech = speechBuffer.toString().trim()
-                                        if (ttsReady && finalSpeech.isNotBlank()) {
-                                            speechOutput?.speak(finalSpeech, TextToSpeech.QUEUE_ADD, null, "jarvis-stream-final")
-                                            voiceStatus = "SPEAKING LIVE RESPONSE"
-                                        }
-                                        answer = result.text
-                                        history = (history + listOf(JarvisChatTurn("user", request), JarvisChatTurn("assistant", result.text))).takeLast(40)
-                                        ConversationHistoryStore.save(context, history)
-                                        routeStatus = "SUCCESS • ${result.model} • ${result.keyLabel} • ${result.attempts} attempt(s)"
-                                    } catch (error: Exception) {
-                                        answer = error.message ?: "Request failed."
-                                        routeStatus = "REQUEST FAILED"
-                                    } finally {
-                                        busy = false
-                                    }
-                                }
+                            color = when {
+                                !capabilities.networkOnline -> JarvisColors.Crimson
+                                capabilities.enabledKeyCount == 0 -> JarvisColors.Amber
+                                else -> JarvisColors.Emerald
                             }
-                        },
-                        enabled = prompt.isNotBlank() && !busy && settings.keys.any { it.enabled },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = HudCyan, contentColor = HudBackground)
-                    ) { Text(if (busy) "ROUTING…" else "EXECUTE QUERY") }
-                }
-
-                Column(
-                    modifier = Modifier.fillMaxWidth().background(HudPanel, RoundedCornerShape(18.dp)).padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("INTELLIGENCE OUTPUT • LIVE STREAM", color = HudCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Text(routeStatus, color = HudMuted, fontSize = 10.sp)
-                    Text(answer, color = HudText, fontSize = 14.sp)
-                }
-
-
-                Column(
-                    modifier = Modifier.fillMaxWidth().background(HudPanel, RoundedCornerShape(18.dp)).padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("LOCAL MEMORY", color = HudCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        TextButton(onClick = {
-                            ConversationHistoryStore.clear(context)
-                            history = emptyList()
-                            routeStatus = "LOCAL CONVERSATION HISTORY CLEARED"
-                        }) { Text("CLEAR") }
-                    }
-                    Text("Encrypted on this device • ${history.size} saved messages", color = HudMuted, fontSize = 10.sp)
-                    if (history.isEmpty()) {
-                        Text("No saved conversation yet.", color = HudMuted, fontSize = 12.sp)
-                    } else {
-                        history.takeLast(6).forEach { turn ->
+                        )
+                        Surface(
+                            modifier = Modifier.clickable { showSettings = true },
+                            shape = CircleShape,
+                            color = JarvisColors.PanelElevated,
+                            border = BorderStroke(1.dp, JarvisColors.BorderGlow)
+                        ) {
                             Text(
-                                (if (turn.role == "user") "YOU: " else "JARVIS: ") + turn.text,
-                                color = HudText, fontSize = 12.sp
+                                "⚙",
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                color = JarvisColors.Cyan,
+                                fontSize = 14.sp
                             )
                         }
                     }
                 }
 
-                Spacer(Modifier.height(8.dp))
-                Text("API keys are encrypted locally with Android Keystore. Prompts are sent to Google only when submitted.", color = HudMuted, fontSize = 10.sp)
-                Text("Voice recognition uses the device speech service and may require network access. Hey JARVIS listening is optional, foreground-notified and manually stoppable. App launching and navigation commands are limited to Android-visible launchable apps and explicit navigation actions. No hidden monitoring or arbitrary UI tapping is performed. Recent conversation history is encrypted locally and can be cleared from the app.", color = HudMuted, fontSize = 10.sp)
+                // Active Tab Body
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Fail-closed Safety Confirmation Banner surfaces on ANY tab when needed!
+                    pendingConfirm?.let { req ->
+                        ConfirmationBanner(
+                            request = req,
+                            onAllow = { JarvisRuntime.resolveConfirmation(req.id, true) },
+                            onDeny = { JarvisRuntime.resolveConfirmation(req.id, false) }
+                        )
+                    }
+
+                    when (activeTab) {
+                        HudTab.HUD -> {
+                            // Centered Orbital Core
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                JarvisOrb(
+                                    state = orbState,
+                                    subtitle = when {
+                                        pendingConfirm != null -> "Waiting for your approval above"
+                                        agentState.running -> agentState.latestMessage
+                                        listening -> voiceStatus
+                                        wakeRunning -> wakeStatus
+                                        busy -> routeStatus
+                                        else -> "Tap orb to talk • ${settings.selectedModel}"
+                                    },
+                                    onClick = { toggleListening() }
+                                )
+                            }
+
+                            // Status Pills Strip
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                QuickChip(
+                                    text = if (wakeRunning) "● HEY JARVIS ON" else "HEY JARVIS",
+                                    active = wakeRunning,
+                                    accent = JarvisColors.Emerald,
+                                    onClick = { toggleWakeWord() }
+                                )
+                                QuickChip(
+                                    text = if (overlayRunning) "● OVERLAY PILL" else "OVERLAY PILL",
+                                    active = overlayRunning,
+                                    accent = JarvisColors.Cyan,
+                                    onClick = { toggleOverlay() }
+                                )
+                                QuickChip(
+                                    text = "READ SCREEN",
+                                    active = agentState.running && agentState.mode == Mode.GUIDE,
+                                    onClick = {
+                                        val res = JarvisAppCommandRouter.execute(context, "read screen")
+                                        answer = res.message
+                                        routeStatus = res.status
+                                        if (res.launched) activeTab = HudTab.AGENT
+                                    }
+                                )
+                                QuickChip(
+                                    text = "KEYS ${capabilities.enabledKeyCount}/${capabilities.totalKeyCount}",
+                                    active = capabilities.enabledKeyCount > 0,
+                                    onClick = { showSettings = true }
+                                )
+                                QuickChip(
+                                    text = "SETUP ${capabilities.readinessCount}/${capabilities.readinessTotal}",
+                                    active = capabilities.readinessCount == capabilities.readinessTotal,
+                                    accent = if (capabilities.readinessCount >= 5) JarvisColors.Emerald else JarvisColors.Amber,
+                                    onClick = { activeTab = HudTab.SETUP }
+                                )
+                            }
+
+                            // Live Output Card
+                            HudCard(borderColor = if (busy) JarvisColors.Cyan else JarvisColors.Border) {
+                                SectionHeader(
+                                    title = "INTELLIGENCE OUTPUT",
+                                    badge = if (busy) "STREAMING" else routeStatus.take(22),
+                                    badgeColor = if (busy) JarvisColors.Emerald else JarvisColors.Cyan
+                                )
+                                Text(
+                                    text = answer.ifBlank { "…" },
+                                    color = JarvisColors.Text,
+                                    fontSize = 14.sp,
+                                    lineHeight = 20.sp
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(
+                                        onClick = {
+                                            if (ttsReady && answer.isNotBlank()) {
+                                                speechOutput?.speak(answer, TextToSpeech.QUEUE_FLUSH, null, "jarvis-read")
+                                                voiceStatus = "SPEAKING"
+                                            }
+                                        },
+                                        enabled = ttsReady && answer.isNotBlank()
+                                    ) { Text("🔊 SPEAK", color = JarvisColors.Cyan, fontSize = 11.sp) }
+                                    TextButton(
+                                        onClick = {
+                                            speechOutput?.stop()
+                                            voiceStatus = "SPEECH STOPPED"
+                                        }
+                                    ) { Text("■ MUTE", color = JarvisColors.Muted, fontSize = 11.sp) }
+                                    TextButton(
+                                        onClick = {
+                                            val cm = context.getSystemService(ClipboardManager::class.java)
+                                            cm?.setPrimaryClip(ClipData.newPlainText("JARVIS Output", answer))
+                                            routeStatus = "COPIED TO CLIPBOARD"
+                                        }
+                                    ) { Text("COPY", color = JarvisColors.Muted, fontSize = 11.sp) }
+                                }
+                            }
+
+                            // Command Deck Input
+                            HudCard {
+                                SectionHeader(title = "COMMAND INTERFACE", badge = voiceStatus, badgeColor = JarvisColors.Muted)
+                                OutlinedTextField(
+                                    value = prompt,
+                                    onValueChange = { prompt = it },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    label = { Text("Ask JARVIS or give a device command") },
+                                    placeholder = { Text("e.g. Open YouTube · Read screen · Explain quantum dots") },
+                                    minLines = 2,
+                                    colors = fieldColors
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Button(
+                                        onClick = { toggleListening() },
+                                        modifier = Modifier.weight(1f),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (listening) JarvisColors.Crimson else JarvisColors.PanelElevated,
+                                            contentColor = if (listening) Color.White else JarvisColors.Cyan
+                                        ),
+                                        border = BorderStroke(1.dp, if (listening) JarvisColors.Crimson else JarvisColors.BorderGlow)
+                                    ) { Text(if (listening) "STOP MIC" else "🎙 TALK", fontWeight = FontWeight.Bold) }
+
+                                    Button(
+                                        onClick = { submitQuery() },
+                                        enabled = prompt.isNotBlank() && !busy,
+                                        modifier = Modifier.weight(1.4f),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = JarvisColors.Cyan,
+                                            contentColor = JarvisColors.Bg
+                                        )
+                                    ) { Text(if (busy) "STREAMING…" else "EXECUTE →", fontWeight = FontWeight.ExtraBold) }
+                                }
+                            }
+                        }
+
+                        HudTab.AGENT -> {
+                            val a11yOk = capabilities.accessibilityEnabled && capabilities.accessibilityConnected
+                            HudCard(borderColor = if (agentState.running) JarvisColors.Emerald else JarvisColors.Border) {
+                                SectionHeader(
+                                    title = "FREEFALL / SKYDIVE SCREEN AGENT",
+                                    badge = if (agentState.running) "RUNNING" else if (a11yOk) "READY" else "SETUP NEEDED",
+                                    badgeColor = if (agentState.running || a11yOk) JarvisColors.Emerald else JarvisColors.Amber
+                                )
+                                Text(
+                                    "Observes non-password visible UI labels only when you start a task. Target reticles appear when the Overlay Pill is active. Risky actions (send, delete, pay, passwords) pause for your approval.",
+                                    color = JarvisColors.Muted,
+                                    fontSize = 11.sp,
+                                    lineHeight = 16.sp
+                                )
+
+                                // Mode Selector
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    listOf(Mode.DRY_RUN, Mode.GUIDE, Mode.ACT).forEach { mode ->
+                                        val isActive = selectedMode == mode
+                                        val accent = when (mode) {
+                                            Mode.DRY_RUN -> JarvisColors.Cyan
+                                            Mode.GUIDE -> Color(0xFFC8A6FF)
+                                            Mode.ACT -> JarvisColors.Emerald
+                                        }
+                                        Surface(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clickable { selectedMode = mode },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (isActive) accent.copy(alpha = 0.18f) else JarvisColors.Bg,
+                                            border = BorderStroke(1.dp, if (isActive) accent else JarvisColors.Border)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(vertical = 9.dp, horizontal = 6.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally
+                                            ) {
+                                                Text(
+                                                    mode.title.uppercase(),
+                                                    color = if (isActive) accent else JarvisColors.Text,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontFamily = FontFamily.Monospace
+                                                )
+                                                Text(
+                                                    when (mode) {
+                                                        Mode.DRY_RUN -> "Preview only"
+                                                        Mode.GUIDE -> "Explain + point"
+                                                        Mode.ACT -> "Safe execute"
+                                                    },
+                                                    color = JarvisColors.Muted,
+                                                    fontSize = 9.sp
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                OutlinedTextField(
+                                    value = prompt,
+                                    onValueChange = { prompt = it },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    label = { Text("Screen task instruction") },
+                                    placeholder = { Text("e.g. Open Settings and find Battery") },
+                                    minLines = 2,
+                                    colors = fieldColors
+                                )
+
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Button(
+                                        onClick = {
+                                            val task = prompt.trim()
+                                            when {
+                                                !a11yOk -> {
+                                                    answer = "Enable JARVIS Screen Automation in the Setup tab first."
+                                                    activeTab = HudTab.SETUP
+                                                }
+                                                task.isBlank() -> {
+                                                    JarvisRuntime.recordAgentStep(AgentStepKind.ERROR, "Enter a task instruction first.")
+                                                }
+                                                else -> {
+                                                    val started = JarvisActionAgent.start(context, task, selectedMode)
+                                                    if (!started) {
+                                                        JarvisRuntime.recordAgentStep(
+                                                            AgentStepKind.ERROR,
+                                                            "Could not start agent. Check Gemini API key and ensure no other task is running."
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        enabled = !agentState.running,
+                                        modifier = Modifier.weight(1.4f),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = JarvisColors.Cyan,
+                                            contentColor = JarvisColors.Bg
+                                        )
+                                    ) { Text("RUN ${selectedMode.title.uppercase()}", fontWeight = FontWeight.Bold) }
+
+                                    Button(
+                                        onClick = { JarvisActionAgent.stop() },
+                                        modifier = Modifier.weight(1f),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color(0xFF7A2635),
+                                            contentColor = Color.White
+                                        )
+                                    ) { Text("■ STOP", fontWeight = FontWeight.Bold) }
+                                }
+
+                                // Sample task chips
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(
+                                        "Read screen",
+                                        "Open Settings and find Display",
+                                        "Scroll down",
+                                        "Open Wi-Fi settings"
+                                    ).forEach { sample ->
+                                        QuickChip(sample) { prompt = sample }
+                                    }
+                                }
+                            }
+
+                            // Quick Device Nav Pad
+                            HudCard {
+                                SectionHeader(title = "QUICK NAVIGATION PAD")
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                    listOf(
+                                        "BACK" to AccessibilityService.GLOBAL_ACTION_BACK,
+                                        "HOME" to AccessibilityService.GLOBAL_ACTION_HOME,
+                                        "RECENTS" to AccessibilityService.GLOBAL_ACTION_RECENTS,
+                                        "NOTIFY" to AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS,
+                                        "QUICK" to AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS
+                                    ).forEach { (label, action) ->
+                                        OutlinedButton(
+                                            onClick = {
+                                                val ok = JarvisAccessibilityService.perform(action)
+                                                JarvisRuntime.recordAgentStep(
+                                                    if (ok) AgentStepKind.EXEC else AgentStepKind.BLOCKED,
+                                                    if (ok) "Sent $label action" else "Accessibility service not active"
+                                                )
+                                            },
+                                            enabled = a11yOk,
+                                            modifier = Modifier.weight(1f),
+                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp, horizontal = 2.dp),
+                                            border = BorderStroke(1.dp, if (a11yOk) JarvisColors.BorderGlow else JarvisColors.Border)
+                                        ) {
+                                            Text(label, fontSize = 9.sp, color = if (a11yOk) JarvisColors.Cyan else JarvisColors.Muted, maxLines = 1)
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Live Agent Timeline
+                            HudCard {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    SectionHeader(title = "LIVE EXECUTION TIMELINE")
+                                }
+                                if (agentState.steps.isEmpty()) {
+                                    Text(
+                                        "No steps recorded yet. Start a Dry Run, Guide, or Safe Act task to stream live steps here.",
+                                        color = JarvisColors.Muted,
+                                        fontSize = 12.sp
+                                    )
+                                } else {
+                                    agentState.steps.asReversed().forEach { step ->
+                                        AgentTimelineRow(step)
+                                    }
+                                    if (!agentState.running) {
+                                        TextButton(onClick = { JarvisRuntime.clearAgentTimeline() }) {
+                                            Text("CLEAR TIMELINE", color = JarvisColors.Muted, fontSize = 11.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        HudTab.SETUP -> {
+                            val progress = capabilities.readinessCount.toFloat() / capabilities.readinessTotal.toFloat()
+                            HudCard(borderColor = JarvisColors.BorderGlow) {
+                                SectionHeader(
+                                    title = "SYSTEM READINESS",
+                                    badge = "${capabilities.readinessCount}/${capabilities.readinessTotal} READY",
+                                    badgeColor = if (capabilities.readinessCount == capabilities.readinessTotal) JarvisColors.Emerald else JarvisColors.Amber
+                                )
+                                LinearProgressIndicator(
+                                    progress = { progress },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(RoundedCornerShape(4.dp)),
+                                    color = if (progress >= 1f) JarvisColors.Emerald else JarvisColors.Cyan,
+                                    trackColor = JarvisColors.Bg
+                                )
+                                Text(
+                                    "Every Android permission below uses official OS consent flows — no silent grants or bypasses.",
+                                    color = JarvisColors.Muted,
+                                    fontSize = 11.sp
+                                )
+                            }
+
+                            // Android 13-15 Sideload Restricted Settings Help Card!
+                            if (!capabilities.accessibilityEnabled) {
+                                HudCard(
+                                    borderColor = JarvisColors.Amber,
+                                    backgroundColor = Color(0xFF191308)
+                                ) {
+                                    SectionHeader(
+                                        title = "ACCESSIBILITY BLOCKED? (ANDROID 13–15)",
+                                        badge = "FIX GUIDE",
+                                        badgeColor = JarvisColors.Amber
+                                    )
+                                    Text(
+                                        "If Android grays out JARVIS Screen Automation with “Restricted setting” (normal for sideloaded APKs):\n" +
+                                            "1. Tap OPEN APP INFO below.\n" +
+                                            "2. Tap the ⋮ menu (top-right) → Allow restricted settings.\n" +
+                                            "3. Return here and tap ENABLE ACCESSIBILITY.",
+                                        color = JarvisColors.Text,
+                                        fontSize = 12.sp,
+                                        lineHeight = 18.sp
+                                    )
+                                    OutlinedButton(
+                                        onClick = { settingsLauncher.launch(PermissionDiagnostics.appDetailsIntent(context)) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        border = BorderStroke(1.dp, JarvisColors.Amber)
+                                    ) {
+                                        Text("1. OPEN APP INFO (ALLOW RESTRICTED SETTINGS)", color = JarvisColors.Amber, fontSize = 11.sp)
+                                    }
+                                }
+                            }
+
+                            CapabilityRow(
+                                title = "Gemini API Keys",
+                                detail = "${capabilities.enabledKeyCount} enabled / ${capabilities.totalKeyCount} stored (AES-256-GCM)",
+                                ok = capabilities.enabledKeyCount > 0,
+                                buttonLabel = "CONFIGURE"
+                            ) { showSettings = true }
+
+                            CapabilityRow(
+                                title = "Microphone (Voice & Wake Word)",
+                                detail = if (capabilities.micGranted) "Granted for push-to-talk and Hey JARVIS" else "Required for voice input",
+                                ok = capabilities.micGranted,
+                                buttonLabel = if (capabilities.micGranted) "GRANTED" else "ALLOW"
+                            ) {
+                                if (!capabilities.micGranted) micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+
+                            CapabilityRow(
+                                title = "Notifications (Android 13+)",
+                                detail = if (capabilities.notificationsGranted) "Shows wake-word STOP & OPEN APP shortcuts" else "Enable so Android shows foreground controls",
+                                ok = capabilities.notificationsGranted,
+                                buttonLabel = if (capabilities.notificationsGranted) "SETTINGS" else "ALLOW"
+                            ) {
+                                if (!capabilities.notificationsGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    settingsLauncher.launch(PermissionDiagnostics.notificationSettingsIntent(context))
+                                }
+                            }
+
+                            CapabilityRow(
+                                title = "Accessibility (Screen Automation)",
+                                detail = when {
+                                    capabilities.accessibilityEnabled && capabilities.accessibilityConnected -> "Enabled & actively connected"
+                                    capabilities.accessibilityEnabled -> "Enabled in Settings — waiting for service bind"
+                                    else -> "Required for Read Screen, Guide, Act & Nav buttons"
+                                },
+                                ok = capabilities.accessibilityEnabled && capabilities.accessibilityConnected,
+                                buttonLabel = if (capabilities.accessibilityEnabled) "REVIEW" else "ENABLE"
+                            ) { settingsLauncher.launch(PermissionDiagnostics.accessibilityIntent()) }
+
+                            CapabilityRow(
+                                title = "Draw Over Other Apps (Overlay Pill)",
+                                detail = if (capabilities.overlayGranted) {
+                                    if (overlayRunning) "Floating pill & reticles are active" else "Granted — toggle from HUD or below"
+                                } else "Unlocks Freefall-style floating pill & target boxes",
+                                ok = capabilities.overlayGranted,
+                                buttonLabel = when {
+                                    overlayRunning -> "STOP PILL"
+                                    capabilities.overlayGranted -> "START PILL"
+                                    else -> "GRANT"
+                                }
+                            ) { toggleOverlay() }
+
+                            CapabilityRow(
+                                title = "Battery Optimization (Optional)",
+                                detail = if (capabilities.batteryUnrestricted) "Unrestricted — reliable background wake word" else "May kill Hey JARVIS on Samsung One UI",
+                                ok = capabilities.batteryUnrestricted,
+                                buttonLabel = if (capabilities.batteryUnrestricted) "OK" else "OPEN"
+                            ) { settingsLauncher.launch(PermissionDiagnostics.batteryOptimizationListIntent()) }
+
+                            CapabilityRow(
+                                title = "Speech Recognition & TTS",
+                                detail = "STT: ${if (capabilities.speechAvailable) "Available" else "Missing"} • TTS: ${if (ttsReady) "Ready" else "Unavailable"}",
+                                ok = capabilities.speechAvailable && ttsReady,
+                                buttonLabel = "REFRESH"
+                            ) { refreshCapabilities() }
+
+                            CapabilityRow(
+                                title = "Internet Connectivity",
+                                detail = if (capabilities.networkOnline) "Validated network available for Gemini" else "No internet — local shell still works",
+                                ok = capabilities.networkOnline,
+                                buttonLabel = "RECHECK"
+                            ) { refreshCapabilities() }
+                        }
+
+                        HudTab.MEMORY -> {
+                            HudCard {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    SectionHeader(
+                                        title = "ENCRYPTED MEMORY",
+                                        badge = "${history.size}/40 TURNS",
+                                        badgeColor = JarvisColors.Cyan
+                                    )
+                                }
+                                OutlinedTextField(
+                                    value = memoryQuery,
+                                    onValueChange = { memoryQuery = it },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    label = { Text("Search saved conversation") },
+                                    singleLine = true,
+                                    colors = fieldColors
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "Stored locally with Android Keystore AES-256-GCM",
+                                        color = JarvisColors.Muted,
+                                        fontSize = 10.sp
+                                    )
+                                    TextButton(
+                                        onClick = { showClearConfirm = true },
+                                        enabled = history.isNotEmpty()
+                                    ) {
+                                        Text("CLEAR ALL", color = JarvisColors.Crimson, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+
+                            val filtered = if (memoryQuery.isBlank()) history
+                            else history.filter { it.text.contains(memoryQuery, ignoreCase = true) }
+
+                            if (filtered.isEmpty()) {
+                                HudCard {
+                                    Text(
+                                        if (history.isEmpty()) "No saved conversation yet. Ask JARVIS anything on the HUD tab."
+                                        else "No messages match “$memoryQuery”.",
+                                        color = JarvisColors.Muted,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            } else {
+                                filtered.asReversed().forEach { turn ->
+                                    val isUser = turn.role == "user"
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(
+                                                topStart = 16.dp,
+                                                topEnd = 16.dp,
+                                                bottomStart = if (isUser) 16.dp else 4.dp,
+                                                bottomEnd = if (isUser) 4.dp else 16.dp
+                                            ),
+                                            color = if (isUser) JarvisColors.CyanSoft else JarvisColors.PanelElevated,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (isUser) JarvisColors.BorderGlow else JarvisColors.Border
+                                            ),
+                                            modifier = Modifier.fillMaxWidth(0.90f)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Text(
+                                                        if (isUser) "YOU" else "JARVIS",
+                                                        color = if (isUser) JarvisColors.Cyan else JarvisColors.Emerald,
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontFamily = FontFamily.Monospace
+                                                    )
+                                                    if (!isUser && ttsReady) {
+                                                        Text(
+                                                            "🔊",
+                                                            fontSize = 11.sp,
+                                                            modifier = Modifier.clickable {
+                                                                speechOutput?.speak(turn.text, TextToSpeech.QUEUE_FLUSH, null, "jarvis-mem")
+                                                            }
+                                                        )
+                                                    }
+                                                }
+                                                Text(
+                                                    turn.text,
+                                                    color = JarvisColors.Text,
+                                                    fontSize = 13.sp,
+                                                    lineHeight = 18.sp
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                }
+
+                // Bottom Sci-Fi Navigation Dock
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(JarvisColors.BgDeep)
+                        .border(1.dp, JarvisColors.Border)
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    HudTab.entries.forEach { tab ->
+                        val selected = activeTab == tab
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (selected) JarvisColors.Cyan.copy(alpha = 0.14f) else Color.Transparent)
+                                .clickable { activeTab = tab }
+                                .padding(vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = tab.icon,
+                                color = if (selected) JarvisColors.Cyan else JarvisColors.Muted,
+                                fontSize = 15.sp
+                            )
+                            Text(
+                                text = tab.label,
+                                color = if (selected) JarvisColors.Cyan else JarvisColors.Muted,
+                                fontSize = 9.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                letterSpacing = 1.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -580,9 +1175,105 @@ private fun JarvisApp() {
             onSave = { updated ->
                 ProviderConfigStore.save(context, updated)
                 settings = updated
+                selectedMode = Mode.of(updated.defaultAgentMode)
                 showSettings = false
-                routeStatus = "PROVIDER SETTINGS SAVED"
+                refreshCapabilities()
+                routeStatus = "SETTINGS ENCRYPTED & SAVED"
             }
         )
+    }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            containerColor = JarvisColors.Panel,
+            title = { Text("Clear local memory?", color = JarvisColors.Text) },
+            text = { Text("This permanently deletes all ${history.size} encrypted messages stored on this device.", color = JarvisColors.Muted) },
+            confirmButton = {
+                TextButton(onClick = {
+                    ConversationHistoryStore.clear(context)
+                    history = emptyList()
+                    showClearConfirm = false
+                    routeStatus = "MEMORY CLEARED"
+                }) { Text("DELETE", color = JarvisColors.Crimson, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text("CANCEL", color = JarvisColors.Muted)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun CapabilityRow(
+    title: String,
+    detail: String,
+    ok: Boolean,
+    buttonLabel: String,
+    onAction: () -> Unit
+) {
+    HudCard(borderColor = if (ok) JarvisColors.Emerald.copy(alpha = 0.4f) else JarvisColors.Border) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(if (ok) JarvisColors.Emerald else JarvisColors.Amber)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, color = JarvisColors.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(detail, color = JarvisColors.Muted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            OutlinedButton(
+                onClick = onAction,
+                border = BorderStroke(1.dp, if (ok) JarvisColors.Emerald.copy(alpha = 0.5f) else JarvisColors.Cyan)
+            ) {
+                Text(
+                    buttonLabel,
+                    color = if (ok) JarvisColors.Emerald else JarvisColors.Cyan,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+private fun drainSpeechChunks(
+    buffer: StringBuilder,
+    tts: TextToSpeech?,
+    onSpeaking: () -> Unit
+) {
+    var drain = true
+    while (drain) {
+        val buffered = buffer.toString()
+        val words = Regex("\\S+").findAll(buffered).toList()
+        if (words.size >= 10) {
+            val end = words[9].range.last
+            if (end < buffered.lastIndex && buffered[end + 1].isWhitespace()) {
+                val chunk = buffered.substring(0, end + 1).trim()
+                buffer.delete(0, end + 1)
+                if (chunk.isNotBlank()) {
+                    tts?.speak(chunk, TextToSpeech.QUEUE_ADD, null, "jarvis-stream")
+                    onSpeaking()
+                }
+            } else drain = false
+        } else {
+            val trimmed = buffered.trimEnd()
+            if (trimmed.endsWith(".") || trimmed.endsWith("!") || trimmed.endsWith("?")) {
+                buffer.setLength(0)
+                if (trimmed.isNotBlank()) {
+                    tts?.speak(trimmed, TextToSpeech.QUEUE_ADD, null, "jarvis-stream")
+                    onSpeaking()
+                }
+            }
+            drain = false
+        }
     }
 }

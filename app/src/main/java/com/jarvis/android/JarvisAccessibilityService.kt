@@ -7,18 +7,26 @@ import android.provider.Settings
 import android.text.TextUtils
 import android.view.accessibility.AccessibilityEvent
 
-/** Navigation-only bridge. Window content retrieval is deliberately disabled. */
+/**
+ * User-enabled Accessibility bridge for Android navigation and safe Action Android automation.
+ * Reads visible non-password UI labels only when the user starts an agent task.
+ */
 internal class JarvisAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         activeService = this
+        JarvisRuntime.setAccessibilityConnected(true)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
-        if (activeService === this) activeService = null
+        if (activeService === this) {
+            activeService = null
+            JarvisRuntime.setAccessibilityConnected(false)
+            JarvisRuntime.cancelPendingConfirmation()
+        }
         super.onDestroy()
     }
 
@@ -45,7 +53,9 @@ internal class JarvisAccessibilityService : AccessibilityService() {
             val allowed = setOf(
                 AccessibilityService.GLOBAL_ACTION_BACK,
                 AccessibilityService.GLOBAL_ACTION_HOME,
-                AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS
+                AccessibilityService.GLOBAL_ACTION_RECENTS,
+                AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS,
+                AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS
             )
             if (action !in allowed) return false
             return activeService?.performGlobalAction(action) == true

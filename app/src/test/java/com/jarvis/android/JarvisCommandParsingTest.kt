@@ -1,0 +1,40 @@
+package com.jarvis.android
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class JarvisCommandParsingTest {
+    @Test fun extractsCapitalizedAppCommandsWithoutKeepingPrefix() {
+        assertEquals("YouTube", JarvisAppCommandRouter.extractAppTarget("Open YouTube"))
+        assertEquals("Spotify", JarvisAppCommandRouter.extractAppTarget("Launch Spotify."))
+        assertEquals("WhatsApp", JarvisAppCommandRouter.extractAppTarget("START WhatsApp app!"))
+        assertEquals("", JarvisAppCommandRouter.extractAppTarget("What is the weather?"))
+    }
+
+    @Test fun stripsTrailingPunctuationFromVoiceTranscripts() {
+        assertEquals("Open Settings", JarvisAppCommandRouter.stripTrailingPunctuation("  Open Settings.?! "))
+        assertEquals("Read screen", JarvisAppCommandRouter.stripTrailingPunctuation("Read screen,"))
+    }
+
+    @Test fun matchesBestInstalledAppLabelAcrossExactPrefixContainsAndPunctuation() {
+        val labels = listOf("YouTube Music", "YouTube", "Google Chrome", "Wi-Fi Analyzer")
+        assertEquals(1, JarvisAppCommandRouter.selectBestAppLabelMatch(labels, "youtube"))
+        assertEquals(0, JarvisAppCommandRouter.selectBestAppLabelMatch(labels, "youtube mus"))
+        assertEquals(2, JarvisAppCommandRouter.selectBestAppLabelMatch(labels, "chrome"))
+        assertEquals(3, JarvisAppCommandRouter.selectBestAppLabelMatch(labels, "wifi analyzer"))
+        assertEquals(null, JarvisAppCommandRouter.selectBestAppLabelMatch(labels, "nonexistentapp"))
+    }
+
+    @Test fun detectsMultiStepOpenAndAutomationIntents() {
+        assertTrue(JarvisAppCommandRouter.isMultiStepOpen("Open Settings and find Battery"))
+        assertTrue(JarvisAppCommandRouter.isMultiStepOpen("Launch YouTube then search music"))
+        assertFalse(JarvisAppCommandRouter.isMultiStepOpen("Open YouTube"))
+
+        assertTrue(JarvisAppCommandRouter.isAutomationIntent("Read screen."))
+        assertTrue(JarvisAppCommandRouter.isAutomationIntent("Scroll down"))
+        assertTrue(JarvisAppCommandRouter.isAutomationIntent("Guide me to dark mode"))
+        assertFalse(JarvisAppCommandRouter.isAutomationIntent("Tell me a joke"))
+    }
+}
