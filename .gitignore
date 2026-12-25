@@ -11,3 +11,4 @@ local.properties
 *.keystore
 .env
 node_modules/
+.kotlin/
