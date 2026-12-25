@@ -10,7 +10,7 @@ import com.jarvis.android.actioncore.Provider
 import com.jarvis.android.actioncore.ProviderException
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Uses JARVIS's shared encrypted multi-key Gemini gateway as Action's model provider. */
+/** Uses JARVIS's shared encrypted multi-key Gemini gateway as Action's model provider (with optional vision JPEG). */
 internal class JarvisActionProvider(
     private val settings: GeminiProviderSettings,
     private val gateway: GeminiFailoverGateway,
@@ -28,26 +28,44 @@ internal class JarvisActionProvider(
         onText: (String) -> Unit
     ) {
         if (cancel.get()) return
+        val hasVision = images.any { it.isNotEmpty() }
         val prompt = buildString {
             append(system)
             append("\n\n")
             append(user)
             append("\n\n")
             append(
-                "JARVIS adapter note: no screenshot image is supplied in this build. " +
-                    "Use only the visible accessibility element table and app label above. " +
-                    "Prefer element IDs (#N) over guessed coordinates. Never invent screen contents."
+                if (hasVision) {
+                    "JARVIS adapter note: a downscaled screenshot image is attached alongside the accessibility element table. " +
+                        "Use both visual details (such as video lengths, thumbnails, icons) and element IDs (#N). Prefer #N over guessed coordinates."
+                } else {
+                    "JARVIS adapter note: no screenshot image is supplied (Vision Mode is off). " +
+                        "Use only the visible accessibility element table and app label above. " +
+                        "Prefer element IDs (#N) over guessed coordinates. Never invent screen contents."
+                }
             )
         }
         try {
-            gateway.askStreaming(
-                settings = settings,
-                prompt = prompt,
-                onRoute = { route ->
-                    if (!cancel.get()) device.event(AgentEvent.Status(route))
-                },
-                onText = { delta -> if (!cancel.get()) onText(delta) }
-            )
+            if (hasVision) {
+                gateway.askStreamingWithImages(
+                    settings = settings,
+                    prompt = prompt,
+                    images = images.filter { it.isNotEmpty() },
+                    onRoute = { route ->
+                        if (!cancel.get()) device.event(AgentEvent.Status(route))
+                    },
+                    onText = { delta -> if (!cancel.get()) onText(delta) }
+                )
+            } else {
+                gateway.askStreaming(
+                    settings = settings,
+                    prompt = prompt,
+                    onRoute = { route ->
+                        if (!cancel.get()) device.event(AgentEvent.Status(route))
+                    },
+                    onText = { delta -> if (!cancel.get()) onText(delta) }
+                )
+            }
         } catch (error: Exception) {
             throw ProviderException(error.message ?: "Gemini request failed.")
         }
@@ -75,13 +93,13 @@ internal object JarvisActionAgent {
         if (!startGuard.compareAndSet(false, true)) return false
         JarvisRuntime.onAgentStarted(task, mode)
         Thread({
-            val device = JarvisActionDevice(service)
+            val device = JarvisActionDevice(service, visionEnabled = settings.visionEnabled)
             val provider = JarvisActionProvider(settings, JarvisRuntime.gateway, device)
             val config = AgentConfig(
                 mode = mode,
-                maxTurns = 6,
-                maxSeconds = 90,
-                maxTokens = 900,
+                maxTurns = settings.maxAgentTurns.coerceIn(5, GeminiProviderSettings.MAX_ALLOWED_TURNS),
+                maxSeconds = settings.agentTimeoutSeconds.coerceIn(60, GeminiProviderSettings.MAX_ALLOWED_TIMEOUT_SECONDS),
+                maxTokens = 1000,
                 confirmations = true
             )
             val agent = Agent(provider, device, config)

@@ -17,6 +17,14 @@ internal data class JarvisCommandResult(
     val recognized: Boolean = true
 )
 
+internal sealed class ParsedSpecialCommand {
+    data class NotificationCheck(val query: String) : ParsedSpecialCommand()
+    data class XlsxReplace(val aliasHint: String?, val cellRef: String, val find: String, val replacement: String) : ParsedSpecialCommand()
+    data class XlsxSet(val aliasHint: String?, val cellRef: String, val value: String) : ParsedSpecialCommand()
+    data class XlsxRead(val aliasHint: String?, val cellRef: String) : ParsedSpecialCommand()
+    data class RunConnector(val name: String, val payload: String) : ParsedSpecialCommand()
+}
+
 internal object JarvisAppCommandRouter {
     private val APP_PREFIXES = listOf("open ", "launch ", "start ")
 
@@ -75,6 +83,8 @@ internal object JarvisAppCommandRouter {
             normalized.startsWith("plan ") ||
             normalized.startsWith("find ") ||
             normalized.startsWith("search ") ||
+            normalized.startsWith("go on search") ||
+            normalized.startsWith("go to search") ||
             normalized.startsWith("tap ") ||
             normalized.startsWith("click ") ||
             normalized.startsWith("scroll ") ||
@@ -83,6 +93,102 @@ internal object JarvisAppCommandRouter {
             normalized.startsWith("turn on ") ||
             normalized.startsWith("turn off ") ||
             normalized.startsWith("type ")
+    }
+
+    /**
+     * Parses background capabilities (no UI switching required):
+     * - Notification checks for Gemini / ChatGPT / WhatsApp / any app
+     * - Local Excel (.xlsx) cell read / set / replace via row+col or A1 ref
+     * - Custom encrypted HTTPS connectors
+     */
+    internal fun parseSpecialCommand(rawCommand: String): ParsedSpecialCommand? {
+        val cleaned = stripTrailingPunctuation(rawCommand)
+        val lower = cleaned.lowercase(Locale.ROOT)
+
+        // 1. Background notification check: "did gemini finish", "check chatgpt", "check notifications"
+        if (lower in setOf("check notifications", "recent notifications", "read notifications")) {
+            return ParsedSpecialCommand.NotificationCheck("")
+        }
+        Regex("^(?:did|has|is)\\s+([a-z0-9 ]+?)\\s+(?:done|finished|finish|reply|replied|completed|complete)\\b.*$", RegexOption.IGNORE_CASE)
+            .matchEntire(cleaned)?.let { m ->
+                return ParsedSpecialCommand.NotificationCheck(m.groupValues[1].trim())
+            }
+        Regex("^check\\s+(?:if\\s+)?([a-z0-9 .]+?)(?:\\s+(?:notifications?|messages?|done|finished))?$", RegexOption.IGNORE_CASE)
+            .matchEntire(cleaned)?.let { m ->
+                val target = m.groupValues[1].trim()
+                if (target.isNotBlank() && !target.equals("screen", true)) {
+                    return ParsedSpecialCommand.NotificationCheck(target)
+                }
+            }
+
+        // 2. Background XLSX replace: "row 4 col 5 replace 26 with 13" or "in abcd sheet row 4 col 5 replace 26 with 13"
+        val rowColReplace = Regex(
+            "(?:in\\s+(?:sheet|excel|file)\\s+([a-z0-9._-]+)\\s+)?(?:row|r)\\s*(\\d+)(?:st|nd|rd|th)?\\s*(?:col|column|c)\\s*(\\d+)(?:st|nd|rd|th)?\\s+.*replace\\s+(?:the\\s+)?([\"']?[^\"'\\s]+[\"']?)\\s+(?:with|to)\\s+([\"']?[^\"'\\s]+[\"']?)",
+            RegexOption.IGNORE_CASE
+        ).find(cleaned)
+        if (rowColReplace != null) {
+            val alias = rowColReplace.groupValues[1].trim().ifBlank { null }
+            val r = rowColReplace.groupValues[2].toIntOrNull()
+            val c = rowColReplace.groupValues[3].toIntOrNull()
+            if (r != null && c != null && r >= 1 && c >= 1) {
+                return ParsedSpecialCommand.XlsxReplace(
+                    aliasHint = alias,
+                    cellRef = JarvisXlsxEngine.cellRef(r, c),
+                    find = rowColReplace.groupValues[4].trim('"', '\''),
+                    replacement = rowColReplace.groupValues[5].trim('"', '\'')
+                )
+            }
+        }
+        val a1Replace = Regex(
+            "(?:in\\s+([a-z0-9._-]+)\\s+)?replace\\s+([\"']?[^\"'\\s]+[\"']?)\\s+(?:with|to)\\s+([\"']?[^\"'\\s]+[\"']?)\\s+in\\s+(?:cell\\s+)?([A-Za-z]+\\d+)",
+            RegexOption.IGNORE_CASE
+        ).find(cleaned)
+        if (a1Replace != null) {
+            return ParsedSpecialCommand.XlsxReplace(
+                aliasHint = a1Replace.groupValues[1].trim().ifBlank { null },
+                cellRef = a1Replace.groupValues[4].uppercase(Locale.ROOT),
+                find = a1Replace.groupValues[2].trim('"', '\''),
+                replacement = a1Replace.groupValues[3].trim('"', '\'')
+            )
+        }
+
+        // 3. Background XLSX set cell: "set cell E4 to 13"
+        val setMatch = Regex(
+            "(?:in\\s+([a-z0-9._-]+)\\s+)?set\\s+(?:cell\\s+)?([A-Za-z]+\\d+)\\s+(?:to|=)\\s+(.+)$",
+            RegexOption.IGNORE_CASE
+        ).find(cleaned)
+        if (setMatch != null) {
+            return ParsedSpecialCommand.XlsxSet(
+                aliasHint = setMatch.groupValues[1].trim().ifBlank { null },
+                cellRef = setMatch.groupValues[2].uppercase(Locale.ROOT),
+                value = setMatch.groupValues[3].trim()
+            )
+        }
+
+        // 4. Background XLSX read cell: "read cell E4"
+        val readMatch = Regex(
+            "(?:in\\s+([a-z0-9._-]+)\\s+)?read\\s+cell\\s+([A-Za-z]+\\d+)$",
+            RegexOption.IGNORE_CASE
+        ).find(cleaned)
+        if (readMatch != null) {
+            return ParsedSpecialCommand.XlsxRead(
+                aliasHint = readMatch.groupValues[1].trim().ifBlank { null },
+                cellRef = readMatch.groupValues[2].uppercase(Locale.ROOT)
+            )
+        }
+
+        // 5. Custom HTTPS connector call: "run connector mytool hello world"
+        val connMatch = Regex(
+            "^(?:run|call|trigger)\\s+connector\\s+([a-z0-9_-]+)(?:\\s+(.*))?$",
+            RegexOption.IGNORE_CASE
+        ).matchEntire(cleaned)
+        if (connMatch != null) {
+            return ParsedSpecialCommand.RunConnector(
+                name = connMatch.groupValues[1].trim(),
+                payload = connMatch.groupValues[2].trim()
+            )
+        }
+        return null
     }
 
     internal fun selectBestAppLabelMatch(labels: List<String>, query: String): Int? {
@@ -118,6 +224,96 @@ internal object JarvisAppCommandRouter {
             return JarvisCommandResult("Automation stop requested.", "ACTION AGENT STOP REQUESTED", launched = true)
         }
 
+        // Check background capabilities FIRST (notifications, local .xlsx, connectors) — zero screen switching!
+        when (val special = parseSpecialCommand(command)) {
+            is ParsedSpecialCommand.NotificationCheck -> {
+                if (!JarvisNotificationListener.isEnabled(context)) {
+                    return JarvisCommandResult(
+                        "Enable JARVIS Notification Reader in the Setup or Links tab to check apps like ChatGPT/Gemini/WhatsApp in the background.",
+                        "NOTIFICATION ACCESS OFF"
+                    )
+                }
+                val hits = JarvisNotificationListener.queryByAppOrText(special.query)
+                if (hits.isEmpty()) {
+                    val label = special.query.ifBlank { "any app" }
+                    return JarvisCommandResult(
+                        "No recent notifications found for $label yet.",
+                        "BACKGROUND CHECK DONE",
+                        launched = true
+                    )
+                }
+                val summary = hits.joinToString("\n• ", prefix = "• ") {
+                    "${it.appLabel}: ${it.title.ifBlank { "" }} ${it.text}".trim()
+                }
+                return JarvisCommandResult(summary, "BACKGROUND CHECK (${hits.size})", launched = true)
+            }
+            is ParsedSpecialCommand.XlsxReplace -> {
+                val sheet = pickSheet(context, special.aliasHint)
+                    ?: return JarvisCommandResult(
+                        "No linked .xlsx spreadsheet found. Link your Excel file in the LINKS tab to edit it in the background.",
+                        "NO LINKED SHEET"
+                    )
+                val res = JarvisXlsxEngine.replaceInCellUri(
+                    context, Uri.parse(sheet.uriString), special.cellRef, special.find, special.replacement
+                )
+                return JarvisCommandResult(
+                    if (res.ok) "[${sheet.alias}] ${res.message}" else res.message,
+                    if (res.ok) "XLSX UPDATED IN BACKGROUND" else "XLSX EDIT FAILED",
+                    launched = res.ok
+                )
+            }
+            is ParsedSpecialCommand.XlsxSet -> {
+                val sheet = pickSheet(context, special.aliasHint)
+                    ?: return JarvisCommandResult(
+                        "No linked .xlsx spreadsheet found. Link your Excel file in the LINKS tab first.",
+                        "NO LINKED SHEET"
+                    )
+                val res = JarvisXlsxEngine.setCellUri(context, Uri.parse(sheet.uriString), special.cellRef, special.value)
+                return JarvisCommandResult(
+                    if (res.ok) "[${sheet.alias}] ${res.message}" else res.message,
+                    if (res.ok) "XLSX UPDATED IN BACKGROUND" else "XLSX EDIT FAILED",
+                    launched = res.ok
+                )
+            }
+            is ParsedSpecialCommand.XlsxRead -> {
+                val sheet = pickSheet(context, special.aliasHint)
+                    ?: return JarvisCommandResult(
+                        "No linked .xlsx spreadsheet found. Link your Excel file in the LINKS tab first.",
+                        "NO LINKED SHEET"
+                    )
+                val res = JarvisXlsxEngine.readCellFromUri(context, Uri.parse(sheet.uriString), special.cellRef)
+                return JarvisCommandResult(
+                    if (res.ok) "[${sheet.alias}] ${res.message}" else res.message,
+                    if (res.ok) "XLSX READ" else "XLSX READ FAILED",
+                    launched = res.ok
+                )
+            }
+            is ParsedSpecialCommand.RunConnector -> {
+                val state = JarvisConnectorStore.load(context)
+                val conn = state.connectors.firstOrNull {
+                    it.enabled && it.name.equals(special.name, ignoreCase = true)
+                } ?: return JarvisCommandResult(
+                    "No enabled connector named “${special.name}”. Add it in the LINKS tab.",
+                    "CONNECTOR NOT FOUND"
+                )
+                Thread({
+                    JarvisRuntime.recordAgentStep(AgentStepKind.STATUS, "Calling connector ${conn.name}…")
+                    val res = JarvisConnectorStore.invoke(conn, special.payload)
+                    res.onSuccess {
+                        JarvisRuntime.recordAgentStep(AgentStepKind.DONE, "[${conn.name}] $it")
+                    }.onFailure {
+                        JarvisRuntime.recordAgentStep(AgentStepKind.ERROR, "[${conn.name}] ${it.message}")
+                    }
+                }, "jarvis-connector").apply { isDaemon = true; start() }
+                return JarvisCommandResult(
+                    "Calling connector ${conn.name} in background — see Agent timeline for response.",
+                    "CONNECTOR RUNNING",
+                    launched = true
+                )
+            }
+            null -> Unit
+        }
+
         SETTINGS_SHORTCUTS.entries.firstOrNull { normalized in it.key }?.value?.let { (action, label) ->
             return runCatching {
                 context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -142,7 +338,6 @@ internal object JarvisAppCommandRouter {
 
         val appName = extractAppTarget(command)
 
-        // Safe https:// URL opening via "open https://..."
         if (appName.startsWith("https://", ignoreCase = true)) {
             return runCatching {
                 context.startActivity(
@@ -184,7 +379,7 @@ internal object JarvisAppCommandRouter {
             if (isAutomationIntent(command)) {
                 if (!a11yReady) {
                     return JarvisCommandResult(
-                        "Enable JARVIS Screen Automation in the Setup tab (and Allow Restricted Settings if sideloaded on Android 13–15).",
+                        "Enable JARVIS Screen Automation in the Setup tab first.",
                         "SCREEN AUTOMATION NOT ENABLED"
                     )
                 }
@@ -205,7 +400,7 @@ internal object JarvisAppCommandRouter {
                 )
             }
             return JarvisCommandResult(
-                "Try “Open YouTube”, “Open Wi-Fi settings”, “Read screen”, or ask any question.",
+                "Try “Open YouTube”, “Did Gemini finish”, “Row 4 col 5 replace 26 with 13”, or ask any question.",
                 "VOICE COMMAND NOT RECOGNIZED",
                 launched = false,
                 recognized = false
@@ -227,6 +422,13 @@ internal object JarvisAppCommandRouter {
                 "APP LAUNCH BLOCKED"
             )
         }
+    }
+
+    private fun pickSheet(context: Context, aliasHint: String?): LinkedSpreadsheet? {
+        val sheets = JarvisConnectorStore.load(context).spreadsheets
+        if (sheets.isEmpty()) return null
+        if (aliasHint.isNullOrBlank()) return sheets.first()
+        return sheets.firstOrNull { it.alias.contains(aliasHint, ignoreCase = true) } ?: sheets.first()
     }
 
     private fun navigation(action: Int, success: String): JarvisCommandResult {

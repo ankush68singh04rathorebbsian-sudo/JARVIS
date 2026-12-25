@@ -35,6 +35,15 @@
             android:label="JARVIS Floating HUD Overlay"
             android:exported="false" />
         <service
+            android:name=".JarvisNotificationListener"
+            android:label="JARVIS Notification Reader"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+        <service
             android:name=".JarvisAccessibilityService"
             android:label="JARVIS Screen Automation"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"

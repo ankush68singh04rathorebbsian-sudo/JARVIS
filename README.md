@@ -3,15 +3,19 @@
 JARVIS is an Android-first personal AI assistant inspired by the **observe → plan → safety-check → act** architecture of [Freefall](https://github.com/walidboulanouar/freefall) (an open-source alternative to OpenAI Skydive). It adapts the agent loop, safety gate, and accessibility screen reader natively for Android.
 
 **Target:** Samsung Galaxy M17 5G first; Android 8.0+ (`minSdk 26`, `compileSdk/targetSdk 35`).  
-**Current release line:** `0.9.0` (`versionCode = 9`).
+**Current release line:** `1.0.0` (`versionCode = 10`).
 
-## What's in 0.9.0
+## What's in 1.0.0
 
-### Ultra-Cool 4-Tab Orbital HUD
+### Ultra-Cool 5-Tab Orbital HUD
 - **HUD:** Animated Arc-Reactor Orbital Core (`Canvas`) that reacts to `STANDBY`, `LISTENING`, `STREAMING`, `AUTOMATING`, `CONFIRM ACTION`, and `OFFLINE` states; live network & key telemetry; quick chips; streaming output with speak/mute/copy.
-- **AGENT (Freefall / Skydive Control Deck):** Switch between **`DRY RUN`** (preview only), **`GUIDE`** (explain & highlight target), and **`ACT`** (safe execution) modes; live color-coded step timeline; quick device navigation pad (`Back`, `Home`, `Recents`, `Notify`, `Quick`); emergency Stop button.
-- **SETUP (Permission Readiness Center):** Live `ON_RESUME` status for Microphone, Notifications (Android 13+), Accessibility enabled & connected, Draw Over Other Apps, Battery Optimization, Speech Recognition, TTS, Internet, and Gemini API keys — with one-tap Android Settings launchers and a dedicated **Android 13–15 Restricted Settings** guide for sideloaded APKs.
-- **MEMORY:** Encrypted local chat history (up to 40 turns) with search, per-message TTS playback, and clear-with-confirmation dialog.
+- **AGENT (Freefall / Skydive Control Deck):** Switch between **`DRY RUN`** (preview only), **`GUIDE`** (explain & highlight target), and **`ACT`** (safe execution) modes; configurable **up to 1,000 agent steps** (`25` / `100` / `500` / `1000 MAX`, 30-min cap); **`ACTION_IME_ENTER`** search submit; opt-in low-RAM-safe **Vision Screenshots** (API 30+, 540px JPEG); live color-coded step timeline; quick navigation pad; emergency Stop.
+- **LINKS (Private Connectors & Background Tools — zero secrets in Git!):**
+  - **Background Excel (`.xlsx`) Engine (`JarvisXlsxEngine`):** Pure-Kotlin zero-bloat cell reader/editor via Storage Access Framework — edit cells in the background without opening Excel (e.g., *“in sheet abcd row 4 col 5 replace 26 with 13”*).
+  - **Background Notification Reader (`JarvisNotificationListener`):** Opt-in volatile-RAM buffer to check whether Gemini, ChatGPT, WhatsApp, or other apps finished a task without opening them.
+  - **Encrypted App/Tool Connectors (`JarvisConnectorStore`):** Connect Google Sheets, Microsoft Excel Graph, OpenAI/ChatGPT tools, or any HTTPS webhook / MCP endpoint — stored exclusively on-device with Android Keystore AES-256-GCM.
+- **SETUP (Permission Readiness & RAM Guard Center):** Live `ON_RESUME` status for Microphone, Notifications (Android 13+), Accessibility, Notification Reader, Draw Over Other Apps, Battery Optimization, Speech Recognition, TTS, Internet, Gemini API keys, and **Android 17 `MemoryLimiter` RAM diagnostics** — with exact **One UI 6–9 / Android 13–17 Restricted Settings** instructions.
+- **MEM:** Encrypted local chat history (up to 40 turns) with search, per-message TTS playback, and clear-with-confirmation dialog.
 
 ### Core Capabilities
 - **Multi-key Gemini SSE Streaming & Failover:** Up to 12 AES-256-GCM encrypted key slots (Android Keystore), ordered fallback models, live **`FETCH LIVE GEMINI MODELS`** catalog lookup, structured multi-turn `contents` (`user`/`model` roles), thread-safe `ConcurrentHashMap` cooldowns scoped per `key+model`, secret redaction, and a **Clear Cooldowns** control.

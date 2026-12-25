@@ -1,5 +1,6 @@
 package com.jarvis.android
 
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -44,6 +45,15 @@ internal fun interface GeminiTransport {
         onText(result)
         return result
     }
+
+    /** Optional multimodal JPEG vision streaming adapter. */
+    fun streamWithImages(
+        model: String,
+        apiKey: String,
+        prompt: String,
+        images: List<ByteArray>,
+        onText: (String) -> Unit
+    ): String = stream(model, apiKey, prompt, onText)
 
     /** Multi-turn structured request adapter. */
     fun streamConversation(
@@ -98,6 +108,19 @@ internal class GeminiFailoverGateway(
         require(prompt.isNotBlank()) { "Prompt is empty." }
         return routeWithFailover(settings, onRoute) { model, secret ->
             transport.stream(model, secret, prompt, onText)
+        }
+    }
+
+    fun askStreamingWithImages(
+        settings: GeminiProviderSettings,
+        prompt: String,
+        images: List<ByteArray>,
+        onRoute: (String) -> Unit = {},
+        onText: (String) -> Unit
+    ): GeminiAnswer {
+        require(prompt.isNotBlank()) { "Prompt is empty." }
+        return routeWithFailover(settings, onRoute) { model, secret ->
+            transport.streamWithImages(model, secret, prompt, images, onText)
         }
     }
 
@@ -231,23 +254,69 @@ private object GeminiRestTransport : GeminiTransport {
         onText = onText
     )
 
+    override fun streamWithImages(
+        model: String,
+        apiKey: String,
+        prompt: String,
+        images: List<ByteArray>,
+        onText: (String) -> Unit
+    ): String = streamInternal(
+        model = model,
+        apiKey = apiKey,
+        systemInstruction = null,
+        messages = listOf(GeminiMessage("user", prompt)),
+        images = images,
+        onText = onText
+    )
+
     override fun streamConversation(
         model: String,
         apiKey: String,
         systemInstruction: String?,
         messages: List<GeminiMessage>,
         onText: (String) -> Unit
+    ): String = streamInternal(
+        model = model,
+        apiKey = apiKey,
+        systemInstruction = systemInstruction,
+        messages = messages,
+        images = emptyList(),
+        onText = onText
+    )
+
+    private fun streamInternal(
+        model: String,
+        apiKey: String,
+        systemInstruction: String?,
+        messages: List<GeminiMessage>,
+        images: List<ByteArray>,
+        onText: (String) -> Unit
     ): String {
         val endpoint = URL(
             "https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse"
         )
         val contents = JSONArray()
-        messages.forEach { msg ->
+        messages.forEachIndexed { idx, msg ->
             if (msg.text.isNotBlank()) {
+                val parts = JSONArray().put(JSONObject().put("text", msg.text))
+                if (idx == messages.lastIndex && images.isNotEmpty()) {
+                    images.take(2).forEach { jpeg ->
+                        if (jpeg.isNotEmpty()) {
+                            parts.put(
+                                JSONObject().put(
+                                    "inline_data",
+                                    JSONObject()
+                                        .put("mime_type", "image/jpeg")
+                                        .put("data", Base64.encodeToString(jpeg, Base64.NO_WRAP))
+                                )
+                            )
+                        }
+                    }
+                }
                 contents.put(
                     JSONObject()
                         .put("role", if (msg.role == "model") "model" else "user")
-                        .put("parts", JSONArray().put(JSONObject().put("text", msg.text)))
+                        .put("parts", parts)
                 )
             }
         }

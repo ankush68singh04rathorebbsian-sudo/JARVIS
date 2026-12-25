@@ -51,6 +51,8 @@ internal fun ProviderSettingsDialog(
     var modelFailover by remember(initial) { mutableStateOf(initial.modelFailoverEnabled) }
     var autoSpeak by remember(initial) { mutableStateOf(initial.autoSpeakResponses) }
     var defaultMode by remember(initial) { mutableStateOf(Mode.of(initial.defaultAgentMode)) }
+    var maxTurnsText by remember(initial) { mutableStateOf(initial.maxAgentTurns.toString()) }
+    var visionEnabled by remember(initial) { mutableStateOf(initial.visionEnabled) }
     var cooldown by remember(initial) { mutableStateOf(initial.cooldownSeconds.toString()) }
     var newKey by remember { mutableStateOf("") }
     var keyLabel by remember { mutableStateOf(nextKeyLabel(initial.keys)) }
@@ -298,6 +300,31 @@ internal fun ProviderSettingsDialog(
                     }
                 }
                 OutlinedTextField(
+                    value = maxTurnsText,
+                    onValueChange = { maxTurnsText = it.filter(Char::isDigit).take(4) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Max agent steps per task (5–1000)") },
+                    singleLine = true,
+                    colors = fieldColors
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(25, 100, 500, 1000).forEach { n ->
+                        QuickChip(
+                            text = if (n == 1000) "1000 MAX" else "$n",
+                            active = maxTurnsText == n.toString(),
+                            onClick = { maxTurnsText = n.toString() }
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = visionEnabled,
+                        colors = CheckboxDefaults.colors(checkedColor = JarvisColors.Emerald, checkmarkColor = JarvisColors.Bg),
+                        onCheckedChange = { visionEnabled = it }
+                    )
+                    Text("Vision screenshots (sees video lengths/UI; uses extra RAM & tokens)", color = JarvisColors.Text, fontSize = 11.5.sp)
+                }
+                OutlinedTextField(
                     value = cooldown,
                     onValueChange = { cooldown = it.filter(Char::isDigit).take(5) },
                     modifier = Modifier.fillMaxWidth(),
@@ -340,6 +367,7 @@ internal fun ProviderSettingsDialog(
                     return@TextButton
                 }
                 val seconds = cooldown.toLongOrNull()?.coerceIn(10, 86_400) ?: 60L
+                val turns = maxTurnsText.toIntOrNull()?.coerceIn(5, GeminiProviderSettings.MAX_ALLOWED_TURNS) ?: 100
                 onSave(
                     GeminiProviderSettings(
                         keys = keys,
@@ -349,7 +377,10 @@ internal fun ProviderSettingsDialog(
                         modelFailoverEnabled = modelFailover,
                         cooldownSeconds = seconds,
                         autoSpeakResponses = autoSpeak,
-                        defaultAgentMode = defaultMode.id
+                        defaultAgentMode = defaultMode.id,
+                        maxAgentTurns = turns,
+                        agentTimeoutSeconds = if (turns >= 500) GeminiProviderSettings.MAX_ALLOWED_TIMEOUT_SECONDS else initial.agentTimeoutSeconds,
+                        visionEnabled = visionEnabled
                     )
                 )
             }) { Text("SAVE SETTINGS", color = JarvisColors.Cyan, fontWeight = FontWeight.Bold) }

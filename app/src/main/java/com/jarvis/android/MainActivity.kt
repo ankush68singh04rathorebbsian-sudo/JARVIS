@@ -148,8 +148,9 @@ class MainActivity : BridgeActivity() {
 private enum class HudTab(val label: String, val icon: String) {
     HUD("HUD", "◉"),
     AGENT("AGENT", "⚡"),
+    LINKS("LINKS", "⛓"),
     SETUP("SETUP", "🛡"),
-    MEMORY("MEMORY", "▤")
+    MEMORY("MEM", "▤")
 }
 
 @Composable
@@ -547,7 +548,7 @@ private fun JarvisApp() {
                             fontFamily = FontFamily.Monospace
                         )
                         Text(
-                            text = "FREEFALL-CLASS ANDROID AGENT • v0.9.0",
+                            text = "FREEFALL-CLASS ANDROID AGENT • v1.0.0",
                             color = JarvisColors.Muted,
                             fontSize = 9.sp,
                             letterSpacing = 1.4.sp,
@@ -925,6 +926,12 @@ private fun JarvisApp() {
                             }
                         }
 
+                        HudTab.LINKS -> {
+                            JarvisLinksTab(
+                                onStatusMessage = { msg -> routeStatus = msg }
+                            )
+                        }
+
                         HudTab.SETUP -> {
                             val progress = capabilities.readinessCount.toFloat() / capabilities.readinessTotal.toFloat()
                             HudCard(borderColor = JarvisColors.BorderGlow) {
@@ -1084,6 +1091,23 @@ private fun JarvisApp() {
                             ) {
                                 JarvisRuntime.trimMemory(aggressive = true)
                                 refreshCapabilities()
+                            }
+
+                            val notifListenerOn = JarvisNotificationListener.isEnabled(context)
+                            CapabilityRow(
+                                title = "Notification Reader (Background Check)",
+                                detail = if (notifListenerOn) {
+                                    "Enabled • ${JarvisNotificationListener.count()} cached in volatile RAM"
+                                } else "Optional — check Gemini/ChatGPT/WhatsApp updates without opening apps",
+                                ok = notifListenerOn,
+                                buttonLabel = if (notifListenerOn) "MANAGE" else "ENABLE"
+                            ) {
+                                runCatching {
+                                    settingsLauncher.launch(
+                                        Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }
                             }
                         }
 

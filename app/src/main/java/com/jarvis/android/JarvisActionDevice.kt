@@ -3,12 +3,14 @@ package com.jarvis.android
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Path
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.DisplayMetrics
+import android.view.Display
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import com.jarvis.android.actioncore.AgentEvent
@@ -21,17 +23,21 @@ import com.jarvis.android.actioncore.Mode
 import com.jarvis.android.actioncore.ScreenReader
 import com.jarvis.android.actioncore.Verdict
 import com.jarvis.android.actioncore.confirmQuestion
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
  * JARVIS adapter for the Action Android / Freefall automation core.
  * - Reads visible non-password UI labels via Accessibility (only when the user starts a task).
+ * - Optionally captures a downscaled JPEG screenshot (API 30+, low-RAM safe) when Vision Mode is ON.
  * - Highlights targeted elements with a click-through reticle when the floating overlay is active.
+ * - Supports ACTION_IME_ENTER (API 30+) gated by SafetyGate.
  * - Pauses for explicit user confirmation on risky actions (fail-closed on deny or timeout).
  */
 internal class JarvisActionDevice(
-    private val service: AccessibilityService
+    private val service: AccessibilityService,
+    private val visionEnabled: Boolean = false
 ) : Device {
     private val main = Handler(Looper.getMainLooper())
     private val reader = ScreenReader(service)
@@ -50,12 +56,71 @@ internal class JarvisActionDevice(
         }
     }
 
-    override fun capture(seq: Int): Frame? = onMain {
+    /**
+     * Low-RAM-safe screenshot capture for 4 GB devices (Android 11+ / API 30+).
+     * Downscales to max 540px wide, compresses JPEG quality 55, and recycles bitmaps immediately.
+     */
+    private fun captureCompactJpeg(): ByteArray {
+        if (!visionEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return ByteArray(0)
+        var jpeg = ByteArray(0)
+        val latch = CountDownLatch(1)
+        runCatching {
+            service.takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                service.mainExecutor,
+                object : AccessibilityService.TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
+                        var hwBitmap: Bitmap? = null
+                        var softBitmap: Bitmap? = null
+                        var scaled: Bitmap? = null
+                        try {
+                            hwBitmap = Bitmap.wrapHardwareBuffer(
+                                screenshot.hardwareBuffer,
+                                screenshot.colorSpace
+                            )
+                            screenshot.hardwareBuffer.close()
+                            if (hwBitmap != null) {
+                                softBitmap = hwBitmap.copy(Bitmap.Config.RGB_565, false)
+                                val targetW = 540
+                                val outBmp = if (softBitmap.width > targetW) {
+                                    val ratio = targetW.toFloat() / softBitmap.width.toFloat()
+                                    val targetH = (softBitmap.height * ratio).toInt().coerceAtLeast(1)
+                                    scaled = Bitmap.createScaledBitmap(softBitmap, targetW, targetH, true)
+                                    scaled
+                                } else {
+                                    softBitmap
+                                }
+                                val baos = ByteArrayOutputStream()
+                                outBmp.compress(Bitmap.CompressFormat.JPEG, 55, baos)
+                                jpeg = baos.toByteArray()
+                            }
+                        } catch (_: Throwable) {
+                            jpeg = ByteArray(0)
+                        } finally {
+                            scaled?.takeIf { it !== softBitmap }?.recycle()
+                            softBitmap?.recycle()
+                            hwBitmap?.recycle()
+                            latch.countDown()
+                        }
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        latch.countDown()
+                    }
+                }
+            )
+        }.onFailure { latch.countDown() }
+        latch.await(2500L, TimeUnit.MILLISECONDS)
+        return jpeg
+    }
+
+    override fun capture(seq: Int): Frame? {
         val (width, height) = readScreenSize()
-        val result = reader.read(width, height, 1.0)
+        val result = onMain { reader.read(width, height, 1.0) } ?: return null
         latestNodes = result.nodes
-        Frame(
-            jpeg = ByteArray(0),
+        val jpeg = if (visionEnabled) captureCompactJpeg() else ByteArray(0)
+        return Frame(
+            jpeg = jpeg,
             width = width,
             height = height,
             screenWidth = width,
@@ -86,7 +151,6 @@ internal class JarvisActionDevice(
             else -> null
         }
 
-        // Visual Skydive/Freefall target highlight for Dry Run, Guide, and Act!
         when (cmd.verb) {
             "el_press", "el_long", "el_type", "el_focus", "el_scroll", "el_point", "el_box",
             "tap", "long", "point_at", "circle", "box" -> {
@@ -131,7 +195,7 @@ internal class JarvisActionDevice(
                 }
                 "long" -> gesture(cmd.x, cmd.y, cmd.x, cmd.y, cmd.ms.toLong())
                 "swipe", "drag" -> gesture(cmd.x, cmd.y, cmd.x2, cmd.y2, cmd.ms.toLong())
-                "scroll" -> gesture(cmd.x, cmd.y, cmd.x - cmd.dx, cmd.y - cmd.dy, 450L)
+                "scroll" -> gesture(cmd.x, cmd.y, cmd.x - cmd.dx, cmd.y - cmd.dy, 420L)
                 "type" -> {
                     val focused = service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
                         ?: return@onMain ExecResult.fail("No focused text field.")
@@ -176,13 +240,22 @@ internal class JarvisActionDevice(
     }
 
     private fun performKey(key: String): ExecResult {
+        if (key == "enter") {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                return ExecResult.fail("IME Enter requires Android 11+.")
+            }
+            val focused = service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                ?: return ExecResult.fail("No focused input field for Enter.")
+            if (focused.isPassword) return ExecResult.fail("Submitting password fields automatically is blocked.")
+            val ok = focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+            return if (ok) ExecResult.OK else ExecResult.fail("Focused field rejected IME Enter — tap the on-screen Search/Submit button instead.")
+        }
         val action = when (key) {
             "back" -> AccessibilityService.GLOBAL_ACTION_BACK
             "home" -> AccessibilityService.GLOBAL_ACTION_HOME
             "recents" -> AccessibilityService.GLOBAL_ACTION_RECENTS
             "notifications" -> AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS
             "quicksettings" -> AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS
-            "enter" -> return ExecResult.fail("Enter-key automation is not enabled in this build.")
             else -> return ExecResult.fail("Unsupported key.")
         }
         return if (service.performGlobalAction(action)) ExecResult.OK else ExecResult.fail("Android rejected the navigation action.")
@@ -196,7 +269,7 @@ internal class JarvisActionDevice(
         val done = CountDownLatch(1)
         var completed = false
         val description = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, duration.coerceIn(60L, 5_000L)))
+            .addStroke(GestureDescription.StrokeDescription(path, 0, duration.coerceIn(40L, 5_000L)))
             .build()
         val accepted = service.dispatchGesture(description, object : AccessibilityService.GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
@@ -221,7 +294,7 @@ internal class JarvisActionDevice(
     override fun crop(frame: Frame, x: Int, y: Int, w: Int, h: Int): ByteArray? = null
 
     override fun settle(cmd: Command) {
-        Thread.sleep(450L)
+        Thread.sleep(320L)
     }
 
     override fun event(e: AgentEvent) {

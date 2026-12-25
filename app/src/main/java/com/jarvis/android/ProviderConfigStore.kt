@@ -29,9 +29,14 @@ data class GeminiProviderSettings(
     val modelFailoverEnabled: Boolean = true,
     val cooldownSeconds: Long = 60,
     val autoSpeakResponses: Boolean = true,
-    val defaultAgentMode: String = Mode.DRY_RUN.id
+    val defaultAgentMode: String = Mode.DRY_RUN.id,
+    val maxAgentTurns: Int = 100,
+    val agentTimeoutSeconds: Int = 600,
+    val visionEnabled: Boolean = false
 ) {
     companion object {
+        const val MAX_ALLOWED_TURNS = 1000
+        const val MAX_ALLOWED_TIMEOUT_SECONDS = 1800
         val DEFAULT_MODELS = listOf(
             "gemini-3.8-flash",
             "gemini-3.6-flash",
@@ -124,6 +129,9 @@ object ProviderConfigStore {
             .put("cooldownSeconds", settings.cooldownSeconds.coerceIn(10, 86_400))
             .put("autoSpeakResponses", settings.autoSpeakResponses)
             .put("defaultAgentMode", Mode.of(settings.defaultAgentMode).id)
+            .put("maxAgentTurns", settings.maxAgentTurns.coerceIn(5, GeminiProviderSettings.MAX_ALLOWED_TURNS))
+            .put("agentTimeoutSeconds", settings.agentTimeoutSeconds.coerceIn(60, GeminiProviderSettings.MAX_ALLOWED_TIMEOUT_SECONDS))
+            .put("visionEnabled", settings.visionEnabled)
             .toString()
     }
 
@@ -158,7 +166,10 @@ object ProviderConfigStore {
             modelFailoverEnabled = root.optBoolean("modelFailoverEnabled", true),
             cooldownSeconds = root.optLong("cooldownSeconds", 60).coerceIn(10, 86_400),
             autoSpeakResponses = root.optBoolean("autoSpeakResponses", true),
-            defaultAgentMode = defaultMode
+            defaultAgentMode = defaultMode,
+            maxAgentTurns = root.optInt("maxAgentTurns", 100).coerceIn(5, GeminiProviderSettings.MAX_ALLOWED_TURNS),
+            agentTimeoutSeconds = root.optInt("agentTimeoutSeconds", 600).coerceIn(60, GeminiProviderSettings.MAX_ALLOWED_TIMEOUT_SECONDS),
+            visionEnabled = root.optBoolean("visionEnabled", false)
         )
     }
 
